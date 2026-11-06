@@ -55,7 +55,7 @@ const T = {
     cliT: 'Lấy tất cả vào repo', dlAll: '⬇ Tải gói packet', dlFile: '⬇ Tải',
     dlHint: 'Gói packet dùng tên do máy chủ đặt (screenshot_01.png…) nên giải nén không thể ghi ra ngoài thư mục đích.',
     sevL: 'Mức độ', titleL: 'Tiêu đề', bodyL: 'Mô tả chi tiết',
-    attachL: 'Ảnh chụp màn hình', attachFiles: 'Tệp đính kèm', submit: 'Gửi', cancel: 'Huỷ',
+    attachL: 'Ảnh chụp màn hình', attachFiles: 'Tệp đính kèm', previewPdf: 'Xem trước PDF', submit: 'Gửi', cancel: 'Huỷ',
     actions: 'Hành động', reasonL: 'Lý do', noteL: 'Ghi chú', retest: 'Test lại',
     pass: 'Đạt', fail: 'Không đạt', assignee: 'Người test', anyTester: 'Bất kỳ tester nào',
     saved: 'Đã lưu', signOut: 'Đăng xuất', addNote: 'Thêm bình luận',
@@ -145,7 +145,7 @@ const T = {
     cliT: '取回 repo', dlAll: '⬇ 下載 packet', dlFile: '⬇ 下載',
     dlHint: 'packet 內使用伺服器指派的名稱(screenshot_01.png…),解壓縮不會寫出目標資料夾。',
     sevL: '嚴重程度', titleL: '標題', bodyL: '詳細描述',
-    attachL: '螢幕截圖', attachFiles: '附件', submit: '送出', cancel: '取消',
+    attachL: '螢幕截圖', attachFiles: '附件', previewPdf: '預覽 PDF', submit: '送出', cancel: '取消',
     actions: '可執行動作', reasonL: '原因', noteL: '備註', retest: '回歸測試',
     pass: '通過', fail: '不通過', assignee: '測試人員', anyTester: '任何測試人員',
     saved: '已儲存', signOut: '登出', addNote: '新增留言',
@@ -235,7 +235,7 @@ const T = {
     cliT: 'Pull into your repo', dlAll: '⬇ Download packet', dlFile: '⬇ Get',
     dlHint: 'The packet uses server-assigned names (screenshot_01.png…), so extraction cannot write outside the target folder.',
     sevL: 'Severity', titleL: 'Title', bodyL: 'Description',
-    attachL: 'Screenshots', attachFiles: 'Files', submit: 'Submit', cancel: 'Cancel',
+    attachL: 'Screenshots', attachFiles: 'Files', previewPdf: 'Preview PDF', submit: 'Submit', cancel: 'Cancel',
     actions: 'Actions', reasonL: 'Reason', noteL: 'Note', retest: 'Retest',
     pass: 'Pass', fail: 'Fail', assignee: 'Assignee', anyTester: 'Any tester',
     saved: 'Saved', signOut: 'Sign out', addNote: 'Add comment',
@@ -1129,6 +1129,56 @@ function kindLabel(kind) {
   return key ? t(key) : bare;
 }
 
+/**
+ * One attachment, shown as what it is.
+ *
+ * A screenshot is a thumbnail you can open; a PDF offers its page in a frame instead of
+ * a download (the route serves it inline for this, and does not count a look as a
+ * download); a workbook has no preview to give, so the download is the honest action.
+ * `compact` is for the timeline, where a frame per file would bury the notes.
+ *
+ * Only the four picture types a browser can actually draw get a thumbnail — an iPhone
+ * HEIC is a real screenshot, but it renders as a broken image, so it stays a download.
+ */
+function attachmentPreview(a, { compact = false } = {}) {
+  const view = `${esc(a.url)}?preview=1`;
+  const meta = `<span class="rel">${esc(a.originalFilename)} · ${(a.byteSize / 1024).toFixed(1)} KB</span>`;
+  const get = `<a class="btn sm" href="${esc(a.url)}" download="${esc(a.name)}">${t('dlFile')}</a>`;
+  const type = String(a.contentType ?? '');
+
+  if (/^image\/(png|jpeg|webp|gif)$/.test(type)) {
+    return `<div class="att">
+      <a href="${view}" target="_blank" rel="noopener" title="${esc(a.name)}">
+        <img src="${view}" alt="${esc(a.name)}" loading="lazy"
+             style="display:block;max-width:100%;max-height:${compact ? 64 : 150}px;border-radius:6px">
+      </a>
+      <a href="${view}" target="_blank" rel="noopener">${esc(a.name)}</a> ${meta} ${get}
+    </div>`;
+  }
+
+  if (type === 'application/pdf') {
+    // In the timeline a frame per PDF is a wall; there, the name opens the page.
+    if (compact) {
+      return `<div class="att">
+        <a href="${view}" target="_blank" rel="noopener">📄 ${esc(a.name)} — ${t('previewPdf')}</a>
+        ${meta} ${get}
+      </div>`;
+    }
+    return `<div class="att">
+      <details>
+        <summary style="cursor:pointer">📄 ${esc(a.name)} — ${t('previewPdf')}</summary>
+        <iframe src="${view}#view=FitH" title="${esc(a.name)}" loading="lazy"
+                style="width:100%;height:360px;border:1px solid var(--line,#e2e8f0);border-radius:6px;margin-top:8px"></iframe>
+      </details>
+      ${meta} ${get}
+    </div>`;
+  }
+
+  return `<div class="att">
+    <a href="${esc(a.url)}" download="${esc(a.name)}">${esc(a.name)}</a> ${meta} ${get}
+  </div>`;
+}
+
 function timelineBlock() {
   if (!S.bug.timeline?.length) return '';
   return `<h3 style="margin:22px 0 10px;font-size:14px">${t('timeline')}</h3>
@@ -1149,12 +1199,7 @@ function timelineBlock() {
           ${tr?.status === 'failed' ? `<div class="tl-t" style="color:var(--high)">↳ ${t('trFailed')}
             <a href="#" class="mini" data-action="retrynote" data-id="${esc(e.id)}">↻ ${t('retry')}</a></div>` : ''}
           ${(e.attachments ?? []).length ? `<div style="margin:2px 0 4px">${
-            e.attachments.map((a) => `
-            <div class="att">
-              <a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.name)}</a>
-              <span class="rel">${esc(a.originalFilename)} · ${(a.byteSize / 1024).toFixed(1)} KB</span>
-              <a class="btn sm" href="${esc(a.url)}" download="${esc(a.name)}">${t('dlFile')}</a>
-            </div>`).join('')}</div>` : ''}
+            e.attachments.map((a) => attachmentPreview(a, { compact: true })).join('')}</div>` : ''}
         </div>`;
       }).join('')}
     </div>`;
@@ -1196,13 +1241,8 @@ function bugDetail() {
         ${translationBlock('body')}
       </div>
       <div class="card">
-        <h3 style="font-size:13px;color:var(--muted)">${t('shots')} (${shots.length})</h3>
-        ${shots.length ? shots.map((a) => `
-          <div class="att">
-            <a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.name)}</a>
-            <span class="rel">${esc(a.originalFilename)} · ${(a.byteSize / 1024).toFixed(1)} KB</span>
-            <a class="btn sm" href="${esc(a.url)}" download="${esc(a.name)}">${t('dlFile')}</a>
-          </div>`).join('') : `<div class="tag">—</div>`}
+        <h3 style="font-size:13px;color:var(--muted)">${t('attachFiles')} (${shots.length})</h3>
+        ${shots.length ? shots.map((a) => attachmentPreview(a)).join('') : `<div class="tag">—</div>`}
         <div class="hint" style="margin-top:12px">${t('dlHint')}</div>
         <a class="btn pri" href="#" data-action="packet" data-id="${esc(b.id)}">${t('dlAll')}</a>
       </div>

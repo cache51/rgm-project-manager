@@ -52,6 +52,45 @@ describe('attachments: two-phase upload', () => {
     assert.equal(huge.status, 400);
   });
 
+  test('a preview is inline and is not counted as a download', async () => {
+    // A bug page fetches every attachment to draw its thumbnails and frames. That
+    // must not become a download on the audit trail, and a PDF needs `inline` or the
+    // browser downloads it instead of rendering it in the frame.
+    const pdf = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n');
+    // Its own bug: the rest of this file counts attachments on the shared one.
+    const own = await fileBug(w.testerClient, w.project.id, { milestoneId: ms });
+    const presign = (await w.testerClient.post(`/api/bugs/${own.id}/attachments/presign`,
+      { contentType: 'application/pdf', byteSize: pdf.length })).json;
+    const put = await w.testerClient.put(presign.uploadUrl, pdf,
+      { 'content-type': 'application/pdf' });
+    assert.equal(put.status, 201, put.text);
+
+    const done = (await w.testerClient.post(`/api/bugs/${own.id}/attachments/complete`, {
+      storageKey: presign.storageKey, uploadToken: presign.uploadToken,
+      filename: 'spec.pdf', contentType: 'application/pdf'
+    })).json;
+
+    const downloads = async () => (await w.db.query(
+      `SELECT count(*)::int AS n FROM events
+        WHERE kind = 'attachment.downloaded' AND payload->>'attachmentId' = $1`,
+      [done.id])).rows[0].n;
+
+    const before = await downloads();
+
+    const preview = await w.testerClient.get(`/api/attachments/${done.id}?preview=1`);
+    assert.equal(preview.status, 200);
+    assert.match(preview.headers.get('content-disposition'), /^inline/,
+      'without this a PDF in a frame is a download, not a preview');
+    assert.equal(preview.headers.get('content-type'), 'application/pdf');
+    assert.equal(preview.headers.get('x-content-type-options'), 'nosniff',
+      'inline rendering must not invite the browser to sniff the bytes as something else');
+    assert.equal(await downloads(), before, 'looking at a file is not downloading it');
+
+    const taken = await w.testerClient.get(`/api/attachments/${done.id}`);
+    assert.match(taken.headers.get('content-disposition'), /^attachment/);
+    assert.equal(await downloads(), before + 1, 'the download itself is still recorded');
+  });
+
   test('the server chooses the storage key, and it cannot contain a path', async () => {
     const res = await w.testerClient.post(`/api/bugs/${bug.id}/attachments/presign`,
       { contentType: 'image/png', byteSize: PNG_BYTES.length });

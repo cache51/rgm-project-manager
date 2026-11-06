@@ -375,6 +375,7 @@ browser is never the thing enforcing that; it is told which moves are legal
 | Turn a bug into a feature request | Bug detail → **✎ Edit this report** → **Kind** | project admin — the code changes with it (`BUG-7` → `REQ-7`); open reports only |
 | Move a bug along / retest | Bug detail → the action buttons | by role and state |
 | Comment | Bug detail → **Add comment** | any member |
+| Preview an attachment | Bug detail → **Files** card: a screenshot is a thumbnail, a PDF opens in a frame (`?preview=1`, inline and not counted as a download); a workbook stays a download | any member |
 | Remove / restore a bug | Bug detail → **🗑 Remove** / Bugs → **Removed** → **Restore** | project admin |
 | Add a person | Team → **Add someone to the project** | project admin |
 | Change someone's role | Team → a **Role: …** chip on their row | project admin |

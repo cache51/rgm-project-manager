@@ -853,6 +853,72 @@ describe('ui (dom): every action reaches the API it should', () => {
       'what kind of report it is belongs to an admin');
   });
 
+  test('attachments are previewed by what they are, and HEIC stays a download', async () => {
+    // A screenshot should be visible without a download, a PDF should open in a frame,
+    // and a workbook has no preview to give. HEIC is a real iPhone screenshot that no
+    // browser can draw — a thumbnail for it would be a broken-image icon.
+    const shot = (id, name, type, original) => ({
+      id, name, originalFilename: original, contentType: type, byteSize: 2048,
+      url: `/api/attachments/${id}`
+    });
+    const app = loadApp({ routes: {
+      ...routes(),
+      [`GET /api/bugs/${bug.id}`]: {
+        ...payloads.bug,
+        attachments: [
+          shot('a-img', 'screenshot_01.png', 'image/png', 'shot.png'),
+          shot('a-pdf', 'file_02.pdf', 'application/pdf', 'spec.pdf'),
+          shot('a-xls', 'file_03.xlsx',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'form.xlsx'),
+          shot('a-heic', 'screenshot_04.heic', 'image/heic', 'iphone.heic')
+        ]
+      }
+    } });
+    await settle();
+    await app.click('openbug', { id: bug.id });
+
+    const html = app.html();
+    assert.match(html, /<img src="\/api\/attachments\/a-img\?preview=1"/,
+      'a picture is the picture, not a link to one');
+    assert.match(html, /<iframe src="\/api\/attachments\/a-pdf\?preview=1/,
+      'a PDF opens in a frame — the route serves it inline for exactly this');
+    assert.match(html, /file_02\.pdf/);
+    assert.doesNotMatch(html, /<img src="\/api\/attachments\/a-xls/,
+      'a workbook is not a picture');
+    assert.doesNotMatch(html, /<iframe src="\/api\/attachments\/a-heic/,
+      'and HEIC is a download, not a broken thumbnail');
+    assert.doesNotMatch(html, /<img src="\/api\/attachments\/a-heic/);
+  });
+
+  test('the timeline keeps previews small: a thumbnail, or a link to the PDF', async () => {
+    const app = loadApp({ routes: {
+      ...routes(),
+      [`GET /api/bugs/${bug.id}`]: {
+        ...payloads.bug,
+        timeline: [{
+          id: 9001, kind: 'bug.commented', actor: 'dev', canRemove: true,
+          note: 'xem file', at: '2026-09-18T02:00:00.000Z',
+          attachments: [
+            { id: 't-img', name: 'screenshot_02.png', originalFilename: 'shot.png',
+              contentType: 'image/png', byteSize: 1024, url: '/api/attachments/t-img' },
+            { id: 't-pdf', name: 'file_03.pdf', originalFilename: 'spec.pdf',
+              contentType: 'application/pdf', byteSize: 1024, url: '/api/attachments/t-pdf' }
+          ]
+        }]
+      }
+    } });
+    await settle();
+    await app.click('openbug', { id: bug.id });
+
+    const html = app.html();
+    assert.match(html, /<img src="\/api\/attachments\/t-img\?preview=1"[^>]*max-height:64px/,
+      'a thumbnail, not a wall of images');
+    assert.match(html, /href="\/api\/attachments\/t-pdf\?preview=1"/,
+      'the PDF opens in a tab');
+    assert.doesNotMatch(html, /<iframe[^>]*t-pdf/,
+      'a frame per file would bury the notes it sits between');
+  });
+
   test('an answered comment offers no button, whoever is reading', async () => {
     // The server decides this (canRemove), so the page must render what it is told
     // rather than assuming the author may always withdraw.

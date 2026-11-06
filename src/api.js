@@ -2035,16 +2035,29 @@ export function buildRoutes() {
     // Authorization is against the attachment's own project, not a caller-supplied one.
     await authorize(ctx.db, ctx.actor, att.project_id);
 
-    await ctx.db.query(
-      `INSERT INTO events (project_id, bug_id, actor_id, kind, payload)
-       VALUES ($1,$2,$3,'attachment.downloaded',$4)`,
-      [att.project_id, att.bug_id, ctx.actor.userId,
-        JSON.stringify({ attachmentId: att.id, filename: att.filename })]);
+    // `?preview=1` is the browser showing the file inside the page, not taking it
+    // away: the bytes are served inline (a PDF renders in a frame instead of
+    // downloading) and no `attachment.downloaded` event is written. That second half
+    // matters as much as the first — a bug page with twelve thumbnails must not put
+    // twelve downloads on the audit trail every time somebody opens it.
+    const preview = ctx.url.searchParams.get('preview') === '1';
+
+    if (!preview) {
+      await ctx.db.query(
+        `INSERT INTO events (project_id, bug_id, actor_id, kind, payload)
+         VALUES ($1,$2,$3,'attachment.downloaded',$4)`,
+        [att.project_id, att.bug_id, ctx.actor.userId,
+          JSON.stringify({ attachmentId: att.id, filename: att.filename })]);
+    }
 
     const bytes = await ctx.storage.get(att.storage_key);
     const entryName = packetEntryNames(1, [att.content_type])[0];
     sendBytes(res, 200, bytes, att.content_type, {
-      'content-disposition': contentDisposition(entryName, entryName)
+      'content-disposition': contentDisposition(entryName, entryName,
+        preview ? 'inline' : 'attachment'),
+      // The upload allowlist decides what can be here; this stops a browser deciding
+      // the bytes are something else once they are rendered in the page.
+      'x-content-type-options': 'nosniff'
     });
   }));
 

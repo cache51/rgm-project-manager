@@ -110,11 +110,11 @@ export function packetArchiveName(bugId, title, maxLength = 40) {
  * needs both a quoted ASCII fallback and the `filename*` form with percent
  * encoding. Sending only the raw name mangles it in some clients.
  */
-export function contentDisposition(filename, asciiFallback) {
+export function contentDisposition(filename, asciiFallback, disposition = 'attachment') {
   const ascii = String(asciiFallback ?? filename)
     .replace(/[^\x20-\x7E]/g, '_')
     .replace(/["\\]/g, '_');
-  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
+  return `${disposition}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
 }
 
 /**
