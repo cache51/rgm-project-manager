@@ -1359,24 +1359,36 @@ export function buildRoutes() {
    */
   r.patch('/api/bugs/:id', handle(async (req, res, ctx) => {
     const { projectId, role } = await authorizeBug(ctx.db, ctx.actor, ctx.params.id, ROLES);
-    const { titleVi, bodyVi, severity } = await readJson(req);
+    const { titleVi, bodyVi, severity, kind } = await readJson(req);
     if (severity !== undefined && !['high', 'medium', 'low'].includes(severity)) {
       throw new HttpError(400, 'bad_severity', 'severity must be high, medium or low');
     }
+    if (kind !== undefined && !REPORT_KINDS.includes(kind)) {
+      throw new HttpError(400, 'bad_kind', `kind must be one of ${REPORT_KINDS.join(', ')}`);
+    }
 
     const current = await ctx.db.query(
-      `SELECT reporter_id, status, title_vi, body_vi, severity FROM bugs WHERE id = $1`,
+      `SELECT reporter_id, status, title_vi, body_vi, severity, kind FROM bugs WHERE id = $1`,
       [ctx.params.id]);
     const before = current.rows[0];
     if (role !== 'admin' && before.reporter_id !== ctx.actor.userId) {
       throw new HttpError(403, 'forbidden',
         'only the person who reported it, or an admin, may edit it');
     }
+    // What kind of report it is changes its code (BUG-7 becomes REQ-7), the packet's
+    // name and how the inbox reads it. That is an admin's call, not the filer's: a
+    // tester who put a request through the bug form should not be the one relabelling
+    // the record everyone else is working from.
+    if (kind !== undefined && role !== 'admin') {
+      throw new HttpError(403, 'forbidden',
+        'only an admin may change what kind of report it is');
+    }
     if (before.status === 'closed') {
       throw new HttpError(409, 'bug_closed', 'a closed bug cannot be edited — reopen it first');
     }
 
-    const updates = [['title_vi', titleVi], ['body_vi', bodyVi], ['severity', severity]]
+    const updates = [['title_vi', titleVi], ['body_vi', bodyVi], ['severity', severity],
+      ['kind', kind]]
       .filter(([, value]) => value !== undefined);
     if (!updates.length) throw new HttpError(400, 'nothing_to_change', 'no fields were given');
 
@@ -1406,7 +1418,11 @@ export function buildRoutes() {
         `INSERT INTO events (project_id, bug_id, actor_id, kind, payload)
          VALUES ($1,$2,$3,'bug.edited',$4)`,
         [projectId, ctx.params.id, ctx.actor.userId,
-         JSON.stringify({ changed: updates.map(([col]) => col), retranslating: staleFields })]);
+         JSON.stringify({ changed: updates.map(([col]) => col), retranslating: staleFields,
+           // From what to what, so the record says it became a feature rather than
+           // merely that somebody edited it.
+           ...(kind !== undefined && kind !== before.kind
+             ? { kind: { from: before.kind, to: kind } } : {}) })]);
       return r.rows[0];
     });
     sendJson(res, 200, { ...updated, code: reportCode(updated.kind, updated.bug_number) });

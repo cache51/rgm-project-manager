@@ -372,6 +372,7 @@ browser is never the thing enforcing that; it is told which moves are legal
 | Remove / restore a milestone | Card → **🗑 Remove** / **Removed** section → **Restore** | admin, developer |
 | Report a bug | Milestones → **🐞 Report bug** (on a `ready` milestone) | any member |
 | Correct a report | Bug detail → **✎ Edit this report** | the reporter, or an admin, while it is open |
+| Turn a bug into a feature request | Bug detail → **✎ Edit this report** → **Kind** | project admin — the code changes with it (`BUG-7` → `REQ-7`); open reports only |
 | Move a bug along / retest | Bug detail → the action buttons | by role and state |
 | Comment | Bug detail → **Add comment** | any member |
 | Remove / restore a bug | Bug detail → **🗑 Remove** / Bugs → **Removed** → **Restore** | project admin |
@@ -414,7 +415,7 @@ The same operations over HTTP, and the token scope each needs:
 | `POST /api/milestones/:id/status` | `start` / `ready` / `finish` / `reset` | `bug:write` |
 | `DELETE /api/milestones/:id` · `POST …/restore` | remove, bring back | `bug:write` |
 | `POST /api/projects/:id/bugs` | report | `bug:write` |
-| `PATCH /api/bugs/:id` | correct title, body or severity | `bug:write` |
+| `PATCH /api/bugs/:id` | correct title, body or severity — and, **admin only**, its kind (`bug` / `feature`, which changes the code) | `bug:write` |
 | `POST /api/bugs/:id/status` | the lifecycle transitions | `bug:write` |
 | `DELETE /api/bugs/:id` · `POST …/restore` | remove, bring back | `admin` |
 | `POST /api/projects/:id/members` | add someone (email → role, immediately) | `admin` |

@@ -249,6 +249,62 @@ describe('managing projects, milestones and bugs', () => {
     assert.equal(edit.json.error, 'bug_closed');
   });
 
+  test('an admin can turn a bug into a feature request, and its code changes with it', async () => {
+    const milestoneId = await makeMilestone(w.devClient, w.project.id, 'M10');
+    const bug = await fileBug(w.testerClient, w.project.id,
+      { milestoneId, titleVi: 'Xuất Excel', bodyVi: 'Cần xuất bảng' });
+    assert.match(bug.code, /^BUG-\d+$/);
+
+    const res = await w.adminClient.patch(`/api/bugs/${bug.id}`, { kind: 'feature' });
+    assert.equal(res.status, 200, res.text);
+    assert.equal(res.json.kind, 'feature');
+    assert.equal(res.json.code, bug.code.replace('BUG-', 'REQ-'),
+      'the number stays, the prefix follows the kind');
+
+    const detail = (await w.adminClient.get(`/api/bugs/${bug.id}`)).json;
+    assert.equal(detail.kind, 'feature');
+    assert.equal(detail.code, res.json.code);
+
+    // The record says what it became, not merely that somebody edited it.
+    const ev = await w.db.query(
+      `SELECT payload FROM events WHERE bug_id = $1 AND kind = 'bug.edited' ORDER BY id DESC LIMIT 1`,
+      [bug.id]);
+    const payload = typeof ev.rows[0].payload === 'string'
+      ? JSON.parse(ev.rows[0].payload) : ev.rows[0].payload;
+    assert.deepEqual(payload.kind, { from: 'bug', to: 'feature' });
+    assert.ok(payload.changed.includes('kind'));
+
+    // And back: a feature request that turns out to be a bug is the same admin call.
+    const back = await w.adminClient.patch(`/api/bugs/${bug.id}`, { kind: 'bug' });
+    assert.equal(back.status, 200, back.text);
+    assert.equal(back.json.code, bug.code, 'the original code comes back with it');
+  });
+
+  test('nobody but an admin may change the kind, and a refused edit changes nothing', async () => {
+    const milestoneId = await makeMilestone(w.devClient, w.project.id, 'M11');
+    const bug = await fileBug(w.testerClient, w.project.id,
+      { milestoneId, titleVi: 'Của tôi', bodyVi: 'Chi tiết' });
+
+    for (const client of [w.testerClient, w.devClient]) {
+      const res = await client.patch(`/api/bugs/${bug.id}`,
+        { titleVi: 'đổi cả tiêu đề', kind: 'feature' });
+      assert.equal(res.status, 403, res.text);
+      assert.equal(res.json.error, 'forbidden');
+    }
+
+    const after = (await w.adminClient.get(`/api/bugs/${bug.id}`)).json;
+    assert.equal(after.kind, 'bug');
+    assert.equal(after.titleVi, 'Của tôi', 'the part they were allowed to edit was not half-applied');
+  });
+
+  test('a kind the app does not have is refused', async () => {
+    const milestoneId = await makeMilestone(w.devClient, w.project.id, 'M12');
+    const bug = await fileBug(w.testerClient, w.project.id, { milestoneId });
+    const res = await w.adminClient.patch(`/api/bugs/${bug.id}`, { kind: 'story' });
+    assert.equal(res.status, 400);
+    assert.equal(res.json.error, 'bad_kind');
+  });
+
   test('removing a bug hides it and refuses writes, and restoring brings it back', async () => {
     const milestoneId = await makeMilestone(w.devClient, w.project.id, 'M9');
     const bug = await fileBug(w.testerClient, w.project.id,

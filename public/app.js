@@ -1411,6 +1411,12 @@ function editForm() {
       <textarea id="f-etitle" rows="2">${esc(b.titleVi)}</textarea>
       <label for="f-ebody">${t('bodyL')}</label>
       <textarea id="f-ebody" rows="6">${esc(b.bodyVi)}</textarea>
+      ${myRole() === 'admin' ? `
+      <label for="f-ekind">${t('kindL')}</label>
+      <select id="f-ekind">
+        <option value="bug"${b.kind === 'feature' ? '' : ' selected'}>🐞 ${t('kindBug')}</option>
+        <option value="feature"${b.kind === 'feature' ? ' selected' : ''}>✨ ${t('kindFeature')}</option>
+      </select>` : ''}
       <label for="f-eseverity">${t('sevL')}</label>
       <select id="f-eseverity">
         ${['high', 'medium', 'low'].map((s) =>
@@ -1750,9 +1756,22 @@ document.getElementById('app').addEventListener('click', async (event) => {
           break;
         }
         try {
-          await api('PATCH', `/api/bugs/${el.dataset.id}`, { titleVi, bodyVi, severity });
+          const patch = { titleVi, bodyVi, severity };
+          // Only an admin is shown the kind select, and only an admin may send it —
+          // the server refuses it from anyone else whatever the browser sends.
+          const kindEl = document.getElementById('f-ekind');
+          const picked = kindEl?.value;
+          const kindChanged = !!picked && picked !== S.bug?.kind;
+          // Only a kind that was actually chosen is sent: a form without the select
+          // (anyone but an admin) must not put an empty `kind` on the request, where
+          // the server would refuse the whole edit.
+          if (kindChanged) patch.kind = picked;
+
+          const saved = await api('PATCH', `/api/bugs/${el.dataset.id}`, patch);
           S.editing = false;
-          notice(t('saved'));
+          // The code changes with the kind (BUG-7 → REQ-7); say which one it is now,
+          // because a tester quoting the old code in a chat will not find it.
+          notice(kindChanged && saved?.code ? `${t('saved')} — ${saved.code}` : t('saved'));
           await refresh();
         } catch (err) { console.error(err); notice(String(err.message), 'bad'); }
         break;

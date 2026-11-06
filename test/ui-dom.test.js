@@ -809,6 +809,50 @@ describe('ui (dom): every action reaches the API it should', () => {
     assert.match(html, /\/api\/attachments\/att-1/, 'and linked to the stored image');
   });
 
+  test('an admin can change a report into a feature, and the new code is shown back', async () => {
+    // A tester files a feature request through the bug form; the admin relabels it and
+    // its code changes with the kind (BUG-7 → REQ-7), so the reply has to say which.
+    seen.length = 0;
+    const adminMe = {
+      ...payloads.me,
+      projects: payloads.me.projects.map((p) => ({ ...p, role: 'admin' }))
+    };
+    const app = loadApp({ routes: {
+      ...routes(),
+      'GET /api/me': adminMe,
+      [`PATCH /api/bugs/${bug.id}`]: (c) => {
+        seen.push(c);
+        return { body: { ...payloads.bug, kind: 'feature', code: 'REQ-7' } };
+      }
+    } });
+    await settle();
+    await app.click('openbug', { id: bug.id });
+    await app.click('editbug');
+
+    assert.match(app.html(), /id="f-ekind"/, 'the admin is offered the kind');
+    app.field('f-ekind').value = 'feature';
+    await app.click('savebug', { id: bug.id });
+
+    const patch = seen.find((c) => c.method === 'PATCH');
+    assert.ok(patch, 'the edit is sent');
+    assert.equal(patch.body.kind, 'feature');
+    assert.match(app.html(), /REQ-7/, 'and the reply names the code it now has');
+  });
+
+  test('a developer can edit the words but is not offered the kind', async () => {
+    const app = loadApp({ routes: {
+      ...routes(),
+      [`PATCH /api/bugs/${bug.id}`]: (c) => { seen.push(c); return { body: payloads.bug }; }
+    } });
+    await settle();
+    await app.click('openbug', { id: bug.id });
+    await app.click('editbug');
+
+    assert.match(app.html(), /id="f-ebody"/, 'the form itself renders');
+    assert.doesNotMatch(app.html(), /id="f-ekind"/,
+      'what kind of report it is belongs to an admin');
+  });
+
   test('an answered comment offers no button, whoever is reading', async () => {
     // The server decides this (canRemove), so the page must render what it is told
     // rather than assuming the author may always withdraw.
