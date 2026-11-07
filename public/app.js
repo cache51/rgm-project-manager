@@ -370,6 +370,9 @@ const S = {
   // than only from SQL.
   removedMilestones: [], removedBugs: [],
   showRemoved: false, editing: false,
+  // The PDF being shown full-window, or null. A frame inside the two-column card was
+  // half a page wide and 360px tall, which is not reading — this is.
+  pdfPreview: null,
   // The Agent access screen: the user's own API tokens, and the one plaintext
   // shown exactly once at mint (it is never retrievable afterwards).
   tokens: null, newToken: null, tokenDraft: null,
@@ -1157,25 +1160,42 @@ function attachmentPreview(a, { compact = false } = {}) {
   }
 
   if (type === 'application/pdf') {
-    // In the timeline a frame per PDF is a wall; there, the name opens the page.
-    if (compact) {
-      return `<div class="att">
-        <a href="${view}" target="_blank" rel="noopener">📄 ${esc(a.name)} — ${t('previewPdf')}</a>
-        ${meta} ${get}
-      </div>`;
-    }
-    return `<div class="att">
-      <details>
-        <summary style="cursor:pointer">📄 ${esc(a.name)} — ${t('previewPdf')}</summary>
-        <iframe src="${view}#view=FitH" title="${esc(a.name)}" loading="lazy"
-                style="width:100%;height:360px;border:1px solid var(--line,#e2e8f0);border-radius:6px;margin-top:8px"></iframe>
-      </details>
-      ${meta} ${get}
-    </div>`;
+    // Both places open the same full-window view: half a card is not a page.
+    const open = `<a href="#" data-action="previewpdf" data-id="${esc(a.id)}"
+                     style="cursor:pointer">📄 ${esc(a.name)} — ${t('previewPdf')}</a>`;
+    return `<div class="att">${open} ${meta} ${get}</div>`;
   }
 
   return `<div class="att">
     <a href="${esc(a.url)}" download="${esc(a.name)}">${esc(a.name)}</a> ${meta} ${get}
+  </div>`;
+}
+
+/**
+ * A PDF, full-window.
+ *
+ * The Files card sits in a two-column grid, so a frame inside it is half a page wide and
+ * a few hundred pixels tall — enough to prove the file opened, not enough to read a
+ * drawing. This covers the window instead, with the download beside the name and three
+ * ways out: the button, the backdrop, and Escape.
+ */
+function pdfOverlay() {
+  const a = S.pdfPreview;
+  const url = `${esc(a.url)}?preview=1`;
+  return `
+  <div style="position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center">
+    <div data-action="closepdf" style="position:absolute;inset:0;background:rgba(15,23,42,.72)"></div>
+    <div style="position:relative;background:var(--card,#fff);border-radius:10px;box-shadow:0 20px 60px rgba(2,6,23,.45);
+                width:96vw;height:94vh;display:flex;flex-direction:column;overflow:hidden">
+      <div style="display:flex;align-items:center;gap:10px;padding:9px 14px;border-bottom:1px solid var(--line,#e2e8f0);flex-wrap:wrap">
+        <b style="font-size:14px">📄 ${esc(a.name)}</b>
+        <span class="rel">${esc(a.originalFilename)} · ${(a.byteSize / 1024).toFixed(1)} KB</span>
+        <a class="btn sm" href="${esc(a.url)}" download="${esc(a.name)}">${t('dlFile')}</a>
+        <span class="mini" data-action="closepdf" style="margin-left:auto">✕ ${t('cancel')}</span>
+      </div>
+      <iframe src="${url}#view=FitH" title="${esc(a.name)}"
+              style="flex:1;width:100%;border:0"></iframe>
+    </div>
   </div>`;
 }
 
@@ -1596,7 +1616,7 @@ function render() {
       ${topbar()}
       ${S.notice ? `<div class="toast ${S.notice.kind}">${esc(S.notice.text)}</div>` : ''}
       <div class="wrap">${body}</div>
-    </main>`;
+    </main>` + (S.pdfPreview ? pdfOverlay() : '');
 
   // A re-render on every keystroke of the list search would otherwise drop the
   // caret mid-word, which is unusable. Whoever asked for the re-render says
@@ -1683,6 +1703,14 @@ document.getElementById('app').addEventListener('keydown', (event) => {
     event.preventDefault();
     document.querySelector('[data-action="comment"]')?.click();
   }
+});
+
+/** Escape closes the full-window PDF, the way every reader does. */
+document.getElementById('app').addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || !S.pdfPreview) return;
+  event.preventDefault();
+  S.pdfPreview = null;
+  render();
 });
 
 document.getElementById('app').addEventListener('click', async (event) => {
@@ -1962,6 +1990,17 @@ document.getElementById('app').addEventListener('click', async (event) => {
         } catch (err) { console.error(err); notice(String(err.message), 'bad'); }
         break;
       }
+      case 'previewpdf': {
+        const found = (S.bug?.attachments ?? []).find((a) => a.id === el.dataset.id);
+        if (!found) { window.open(`/api/attachments/${el.dataset.id}?preview=1`, '_blank'); break; }
+        S.pdfPreview = found;
+        render();
+        break;
+      }
+      case 'closepdf':
+        S.pdfPreview = null;
+        render();
+        break;
       case 'openbug':
         S.commentDraft = null; S.closePanel = null; S.watcherDraft = null;
         S.answerDrafts = {};

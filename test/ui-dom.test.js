@@ -880,9 +880,11 @@ describe('ui (dom): every action reaches the API it should', () => {
     const html = app.html();
     assert.match(html, /<img src="\/api\/attachments\/a-img\?preview=1"/,
       'a picture is the picture, not a link to one');
-    assert.match(html, /<iframe src="\/api\/attachments\/a-pdf\?preview=1/,
-      'a PDF opens in a frame — the route serves it inline for exactly this');
+    assert.match(html, /data-action="previewpdf" data-id="a-pdf"/,
+      'a PDF is a button that opens it full-window — the route serves it inline for exactly this');
     assert.match(html, /file_02\.pdf/);
+    assert.doesNotMatch(html, /<iframe/,
+      'nothing is loaded until it is asked for');
     assert.doesNotMatch(html, /<img src="\/api\/attachments\/a-xls/,
       'a workbook is not a picture');
     assert.doesNotMatch(html, /<iframe src="\/api\/attachments\/a-heic/,
@@ -913,10 +915,37 @@ describe('ui (dom): every action reaches the API it should', () => {
     const html = app.html();
     assert.match(html, /<img src="\/api\/attachments\/t-img\?preview=1"[^>]*max-height:64px/,
       'a thumbnail, not a wall of images');
-    assert.match(html, /href="\/api\/attachments\/t-pdf\?preview=1"/,
-      'the PDF opens in a tab');
+    assert.match(html, /data-action="previewpdf" data-id="t-pdf"/,
+      'the PDF opens the same full-window view from the timeline');
     assert.doesNotMatch(html, /<iframe[^>]*t-pdf/,
       'a frame per file would bury the notes it sits between');
+  });
+
+  test('the PDF opens full-window, and closes three ways', async () => {
+    const pdf = {
+      id: 'a-pdf', name: 'file_02.pdf', originalFilename: 'spec.pdf',
+      contentType: 'application/pdf', byteSize: 2048, url: '/api/attachments/a-pdf'
+    };
+    const app = loadApp({ routes: {
+      ...routes(),
+      [`GET /api/bugs/${bug.id}`]: { ...payloads.bug, attachments: [pdf] }
+    } });
+    await settle();
+    await app.click('openbug', { id: bug.id });
+
+    assert.doesNotMatch(app.html(), /<iframe/, 'nothing loaded until asked');
+    await app.click('previewpdf', { id: 'a-pdf' });
+
+    const open = app.html();
+    assert.match(open, /<iframe src="\/api\/attachments\/a-pdf\?preview=1/,
+      'full-window: the same file, served inline');
+    assert.match(open, /position:fixed[^>]*z-index/);
+    assert.match(open, /width:96vw;height:94vh/,
+      'a page wide and a page tall, not a corner of a card');
+    assert.match(open, /data-action="closepdf"/);
+
+    await app.click('closepdf');
+    assert.doesNotMatch(app.html(), /<iframe/, 'and it closes');
   });
 
   test('an answered comment offers no button, whoever is reading', async () => {
