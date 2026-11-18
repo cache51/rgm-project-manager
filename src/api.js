@@ -25,7 +25,7 @@ import {
 // A pasted roster, parsed outside the route so the parsing can be tested on its own.
 import { parsePeople } from './people.js';
 import { enqueueReadyNotifications, enqueueRetestNotifications,
-         enqueueQuestionNotifications } from './notify.js';
+         enqueueQuestionNotifications, enqueueActivityNotifications } from './notify.js';
 import { enforce, hit, LIMITS } from './ratelimit.js';
 
 const iso = (v) => (v instanceof Date ? v.toISOString() : v);
@@ -1292,6 +1292,29 @@ export function buildRoutes() {
           attempt: upd.rows[0].retest_attempt
         });
       }
+      // Every other move — fixing, closed, reopened — tells the people involved too.
+      // Skipped for 'retest': that one has its own, more specific notice just above,
+      // and two mails about one hand-back is noise, not service.
+      if (move.to !== 'retest') {
+        const meta = await tx.query(
+          `SELECT b.kind, b.bug_number, b.title_vi, p.name AS project_name
+             FROM bugs b JOIN projects p ON p.id = b.project_id WHERE b.id = $1`,
+          [ctx.params.id]);
+        const metaRow = meta.rows[0];
+        if (metaRow) {
+          await enqueueActivityNotifications(tx, {
+            projectId, bugId: ctx.params.id,
+            code: reportCode(metaRow.kind, metaRow.bug_number), titleVi: metaRow.title_vi,
+            projectName: metaRow.project_name,
+            event: {
+              text: `trạng thái: ${move.from} → ${move.to}`
+                + `${reason ? ` — ${String(reason).slice(0, 140)}` : ''}`
+            },
+            actorEmail: ctx.actor.email,
+            windowMs: ctx.activityWindowMs
+          });
+        }
+      }
       return { ...upd.rows[0], notified };
     });
 
@@ -1339,6 +1362,28 @@ export function buildRoutes() {
                            from: move.from, to: move.to })]);
 
       if (note) await enqueueEventTranslation(tx, { eventId: ev.rows[0].id, note });
+
+      // A verdict is a change the other side needs to hear: "still broken" is the one
+      // that costs a day when nobody notices it. Coalesced with the rest of the bug's
+      // activity, and skipped for nobody but the tester who recorded it.
+      const meta = await tx.query(
+        `SELECT b.kind, b.bug_number, b.title_vi, p.name AS project_name
+           FROM bugs b JOIN projects p ON p.id = b.project_id WHERE b.id = $1`,
+        [ctx.params.id]);
+      const metaRow = meta.rows[0];
+      if (metaRow) {
+        await enqueueActivityNotifications(tx, {
+          projectId, bugId: ctx.params.id,
+          code: reportCode(metaRow.kind, metaRow.bug_number), titleVi: metaRow.title_vi,
+          projectName: metaRow.project_name,
+          event: {
+            text: `kiểm tra lại: ${result === 'pass' ? 'đã sửa' : 'vẫn còn lỗi'}`
+              + `${note ? ` — ${String(note).slice(0, 140)}` : ''}`
+          },
+          actorEmail: ctx.actor.email,
+          windowMs: ctx.activityWindowMs
+        });
+      }
       return upd.rows[0];
     });
 
@@ -1487,6 +1532,25 @@ export function buildRoutes() {
         [projectId, ctx.params.id, ctx.actor.userId,
           JSON.stringify(wanted.length ? { note, attachmentIds: wanted } : { note })]);
       await enqueueEventTranslation(tx, { eventId: ins.rows[0].id, note });
+
+      // A comment is the change people most want to hear about, and it used to mail
+      // nobody at all. Queued in this transaction, coalesced per bug by the notify
+      // layer, and addressed to everyone involved except the person who wrote it.
+      const meta = await tx.query(
+        `SELECT b.kind, b.bug_number, b.title_vi, p.name AS project_name
+           FROM bugs b JOIN projects p ON p.id = b.project_id WHERE b.id = $1`,
+        [ctx.params.id]);
+      const metaRow = meta.rows[0];
+      if (metaRow) {
+        await enqueueActivityNotifications(tx, {
+          projectId, bugId: ctx.params.id,
+          code: reportCode(metaRow.kind, metaRow.bug_number), titleVi: metaRow.title_vi,
+          projectName: metaRow.project_name,
+          event: { text: `bình luận: ${String(note).slice(0, 160)}` },
+          actorEmail: ctx.actor.email,
+          windowMs: ctx.activityWindowMs
+        });
+      }
 
       // Answering in the comment box IS answering. The tester and the developer
       // were told to reply with a comment on the bug, so leaving the question

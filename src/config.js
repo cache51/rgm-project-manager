@@ -223,6 +223,16 @@ export function loadConfig(env = process.env) {
     // Stored lower-case for the same reason the users table enforces it: the
     // match at creation time is an exact email lookup.
     agentEmail: env.RGM_AGENT_EMAIL ? String(env.RGM_AGENT_EMAIL).trim().toLowerCase() : null,
+    // How long a bug's activity digest waits before it is sent, so a burst of comments
+    // and status moves becomes one mail instead of ten. 0 sends each change on its own.
+    // Blank is unset, not zero: docker-compose passes the variable through even when
+    // the .env does not set it, and Number('') is 0 — which would quietly turn the
+    // digest off in the one deployment that has the volume to need it.
+    activityWindowMs: (() => {
+      const raw = env.RGM_ACTIVITY_WINDOW_MS;
+      const n = raw === undefined || String(raw).trim() === '' ? NaN : Number(raw);
+      return Number.isFinite(n) && n >= 0 ? n : 600000;
+    })(),
     // Surfaced so a startup log can state what was chosen, rather than leaving
     // "which mailer is this using?" to be discovered in production.
     describe() {

@@ -103,6 +103,7 @@ export function createApp({
   secureCookies = false,
   limits = null,
   agentEmail = null,
+  activityWindowMs = 600000,
   onError = null
 }) {
   const router = buildRoutes();
@@ -167,7 +168,7 @@ export function createApp({
     }
 
     const ctx = {
-      db, storage, deliver, secureCookies, limits, agentEmail, onError, url,
+      db, storage, deliver, secureCookies, limits, agentEmail, activityWindowMs, onError, url,
       params: match.params,
       actor: null
     };
@@ -282,7 +283,8 @@ export async function createAppFromEnv(env = process.env) {
     storage: config.storage,
     deliver: config.deliver,
     secureCookies: config.secureCookies,
-    agentEmail: config.agentEmail
+    agentEmail: config.agentEmail,
+    activityWindowMs: config.activityWindowMs
   });
 
   return { ...app, db, config };

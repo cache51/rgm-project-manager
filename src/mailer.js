@@ -149,7 +149,12 @@ class SmtpSession {
       // error is persisted to the outbox and printed by the worker (IR-007).
       const shown = hidden ? '(redacted)' : line;
       const detail = hidden ? '' : ` ${res.text}`;
-      throw new Error(`SMTP: ${shown} → ${res.code}${detail}`);
+      const err = new Error(`SMTP: ${shown} → ${res.code}${detail}`);
+      // So a caller can act on the code without parsing the sentence: a 5xx on RCPT
+      // means "this mailbox will never accept", which is a different thing from a
+      // 4xx "try again later".
+      err.smtpCode = res.code;
+      throw err;
     }
     return res;
   }
@@ -209,7 +214,6 @@ export function SmtpMailer({
 
     async send({ to, cc = [], subject, body, idempotencyKey = null }) {
       const messageId = idempotencyKey ? smtpId(idempotencyKey) : `<${randomUUID()}@rgm.local>`;
-      const message = buildMessage({ from, to, cc, subject, body, messageId });
 
       let session = await openSession({ host, port, secure, timeoutMs });
       try {
@@ -243,14 +247,46 @@ export function SmtpMailer({
         // The envelope needs every recipient, Cc included — the Cc header only
         // says who should see it, the RCPT list says where the copy goes. A
         // missing RCPT is a silently undelivered person.
+        //
+        // A 5xx on one address is about that address, not the message: rgmdn's server
+        // answers 550 for an account with no mailbox, and letting that abort the
+        // transaction meant a Cc to one dead address silenced the To as well. So a
+        // permanent refusal drops that recipient (and the matching Cc header) and the
+        // rest are still delivered. A 4xx is a transient answer for the whole server,
+        // and still aborts so the outbox can retry.
         const envelope = [to, ...cc].filter(Boolean);
+        const accepted = [];
+        const refused = [];
         for (const rcpt of new Set(envelope.map((a) => String(a).toLowerCase()))) {
-          await session.command(`RCPT TO:<${rcpt}>`, [250, 251]);
+          try {
+            await session.command(`RCPT TO:<${rcpt}>`, [250, 251]);
+            accepted.push(rcpt);
+          } catch (err) {
+            const code = err.smtpCode ?? Number(/→ (\d{3})/.exec(err.message)?.[1] ?? 0);
+            if (code >= 500 && code < 600) {
+              refused.push({ email: rcpt, error: err.message });
+              continue;
+            }
+            throw err;
+          }
         }
+        if (!accepted.length) {
+          throw new Error(`SMTP: every recipient was refused — `
+            + refused.map((r) => r.error).join('; '));
+        }
+        const acceptedTo = accepted.includes(String(to).toLowerCase()) ? to : accepted[0];
+        const acceptedCc = cc.filter((a) => accepted.includes(String(a).toLowerCase()));
+
+        // Built after the envelope: a Cc header naming someone who was refused is a
+        // claim that they were sent it.
+        const message = buildMessage({
+          from, to: acceptedTo, cc: acceptedCc, subject, body, messageId
+        });
+
         await session.command('DATA', 354);
         await session.command(`${message.wire}\r\n.`, 250);
         await session.command('QUIT', [221, 250]);
-        return { messageId };
+        return { messageId, refused };
       } finally {
         session.close();
       }

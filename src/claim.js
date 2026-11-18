@@ -53,7 +53,9 @@ UPDATE notifications_outbox AS o
                   -- is rescheduled as pending with a future lease_until, so
                   -- accepting pending rows unconditionally burned every attempt in
                   -- a tight loop instead of waiting out the retry window (IR-025).
-                  (status = 'pending' AND (lease_until IS NULL OR lease_until <= now()))
+                  (status = 'pending' AND (lease_until IS NULL OR lease_until <= now())
+                    -- A digest waits out its window: claimable, but not yet due.
+                    AND (send_after IS NULL OR send_after <= now()))
                   OR (status IN ('running','sending') AND lease_until < now())
                 )
             AND attempts < $3::int

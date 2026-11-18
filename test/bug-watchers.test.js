@@ -136,9 +136,11 @@ describe('a bug carries the addresses that hear about the fix', () => {
     await w.devClient.post(`/api/bugs/${bug.id}/status`, { action: 'start_fixing' });
     await w.devClient.post(`/api/bugs/${bug.id}/status`, { action: 'request_retest' });
 
+    // Only hand-back notices: a bug now also mails a coalesced activity digest for the
+    // status moves around them, which is a different message.
     const count = async () => Number((await w.db.query(
-      `SELECT count(*)::int AS n FROM notifications_outbox WHERE subject_id = $1`,
-      [bug.id])).rows[0].n);
+      `SELECT count(*)::int AS n FROM notifications_outbox
+        WHERE subject_id = $1 AND kind = 'bug.retest'`, [bug.id])).rows[0].n);
     assert.equal(await count(), 1, 'one for attempt 1');
 
     // The tester sends it back, the developer fixes it again: a new attempt.
@@ -184,7 +186,8 @@ describe('a bug carries the addresses that hear about the fix', () => {
     assert.deepEqual(mail[0].cc, ['outsider@elsewhere.test'],
       'the outsider rides on Cc — a bare address has no membership to fail');
     const rows = await w.db.query(
-      `SELECT status FROM notifications_outbox WHERE subject_id = $1`, [bug.id]);
+      `SELECT status FROM notifications_outbox
+        WHERE subject_id = $1 AND kind = 'bug.retest'`, [bug.id]);
     assert.deepEqual(rows.rows.map((r) => r.status), ['sent']);
   });
 });

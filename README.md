@@ -117,6 +117,18 @@ tester's text fenced as data (see `src/prompt.js`) and the question is emailed t
 reporter *and* the project's developers, so a question nobody is on shift to answer
 still reaches someone who can act on it.
 
+**What mails, and who.** Four things: a question (reporter + developers), a hand-back
+for verification (the filer, the tester it was assigned to, and the bug's addresses),
+a milestone opening for testing (the testers), and now anything else that moves —
+comments, status changes and retest verdicts. That last one is **coalesced**: the first
+change opens a mail that waits ten minutes (`RGM_ACTIVITY_WINDOW_MS`), later changes
+append to it, and the worker sends one message per bug per window, addressed to the
+reporter, the bug's addresses and the project's developers and admins, minus whoever
+made the change. One mail per bug per window, because 330 mails a month is how people
+learn to ignore a notification. A permanent refusal of one address (`550 No such
+recipient here`) no longer takes the message down with it: the recipient is dropped, the
+rest are delivered, and the outbox row records who was skipped.
+
 ### Installing it
 
 This repository is its own plugin marketplace, so an agent gets the MCP server, the

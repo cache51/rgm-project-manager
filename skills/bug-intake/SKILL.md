@@ -39,7 +39,12 @@ the `rgm` MCP tools (or the `rgm` CLI — same thing, one shell command at a tim
    question that can be answered rather than one that stalls. Then either
    poll **`rgm_get_questions {number}`** or work another bug meanwhile; never
    invent an answer and never quietly do the wrong thing.
-6. **Find the area before you write the test.** A report names a screen or a voucher,
+6. **Commenting is how the other side hears you.** A comment, a status move or a
+   retest verdict is now emailed (coalesced per bug, so a burst is one mail) to the
+   reporter, the bug's addresses and the project's developers, minus whoever made the
+   change. Write the comment as the message itself — "fixed in PACKING LIST TỔNG,
+   waiting on your check" — not as a note to yourself.
+7. **Find the area before you write the test.** A report names a screen or a voucher,
    not a file — "PACKING LIST TỔNG didn't update", "the cutting table has the wrong
    length". Two habits turn that into a place:
    - **Look the tester's words up in the app's own translations** (`frontend/src/i18n/vi/`
@@ -64,14 +69,14 @@ the `rgm` MCP tools (or the `rgm` CLI — same thing, one shell command at a tim
    DB, what must not be hand-rolled. **Read it before editing.** If the report's area is
    still not placeable, ask: a question costs one mail, an edit to the wrong screen costs
    a rework cycle.
-7. **Write the test before the fix.** Turn the report into a case that fails on
+8. **Write the test before the fix.** Turn the report into a case that fails on
    the current code — the carton count, the lot with no lining row, the label that
    prints off-centre — **watch it fail**, then change the code until it passes.
    Keep the test: it is this bug's regression case, and it is what you hand over
    as evidence. If the symptom genuinely cannot be automated (a layout, a printed
    label, a screen that only misbehaves by hand), reproduce it by hand and say
    exactly how — on which build, what you did, what you saw before and after.
-8. **`rgm_comment {number, note, files?}`** — say what changed and where, in words a
+9. **`rgm_comment {number, note, files?}`** — say what changed and where, in words a
    tester can act on ("the packing list now accepts a lot with no lining row").
    When the picture *is* the explanation — the screen you changed, before and after —
    attach it: `files` takes local image paths, and they land on the bug with the
@@ -85,7 +90,7 @@ the `rgm` MCP tools (or the `rgm` CLI — same thing, one shell command at a tim
    comment stops being read anywhere, including in this prompt). It removes a
    *comment*; a question you asked cannot be withdrawn this way — a mail has
    already gone out, so correct it by answering or by a plain comment.
-9. **Self-check before you claim fixed (Jev, if configured).** If a `jev` MCP
+10. **Self-check before you claim fixed (Jev, if configured).** If a `jev` MCP
    server is connected, call its `evaluate` with state = the tester's report +
    your diff + the test command and its fresh output, and these four Noul
    questions in one call: *the diff addresses the symptom the tester described
@@ -96,14 +101,14 @@ the `rgm` MCP tools (or the `rgm` CLI — same thing, one shell command at a tim
    whether you look again, not whether the tester verifies. A flag you disagree
    with is fine — say why in the comment. If `jev` is not connected, skip this
    step; it is a second pair of eyes, never a licence to claim fixed.
-10. **`rgm_mark_fixed {number, verified_by, note}`** — `verified_by` is **required**
+11. **`rgm_mark_fixed {number, verified_by, note}`** — `verified_by` is **required**
    and is the evidence: the test file and case name, or the exact command, or how
    you checked a symptom that cannot be automated. It is posted on the bug beside
    your note, so the tester reads what already proved it before they check it
    themselves. This moves the bug to *fixed — awaiting verification*, and that is
    where your part ends: **you do not close the bug.** The tester who filed it
    verifies and closes, and if they send it back it returns to you with their note.
-11. **What is not a bug, say so — with a reason.** `rgm_close_bug {number, reason}`
+12. **What is not a bug, say so — with a reason.** `rgm_close_bug {number, reason}`
    closes a report as *rejected* (expected behaviour, cannot reproduce), and
    `duplicate_of: "BUG-7"` closes it as a duplicate of another report. The reason is
    required because it is the only thing the person who filed it gets back. This is

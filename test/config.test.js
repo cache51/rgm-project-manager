@@ -197,6 +197,17 @@ describe('config: loadConfig', () => {
     assert.equal(described.secureCookies, false);
     assert.equal(config.publicUrl, 'http://127.0.0.1:3000');
     assert.equal(config.port, 3000);
+    assert.equal(config.activityWindowMs, 600000, 'a digest waits unless told otherwise');
+  });
+
+  test('the digest window: blank is unset, 0 is a decision', () => {
+    // docker-compose passes the variable through empty; Number('') is 0, and 0 would
+    // mean "mail every change immediately" — the opposite of what unset asks for.
+    assert.equal(loadConfig({ RGM_ACTIVITY_WINDOW_MS: '' }).activityWindowMs, 600000);
+    assert.equal(loadConfig({ RGM_ACTIVITY_WINDOW_MS: '  ' }).activityWindowMs, 600000);
+    assert.equal(loadConfig({ RGM_ACTIVITY_WINDOW_MS: '0' }).activityWindowMs, 0);
+    assert.equal(loadConfig({ RGM_ACTIVITY_WINDOW_MS: '60000' }).activityWindowMs, 60000);
+    assert.equal(loadConfig({ RGM_ACTIVITY_WINDOW_MS: 'later' }).activityWindowMs, 600000);
   });
 
   test('a production-shaped environment reports what it selected', () => {

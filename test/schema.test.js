@@ -10,7 +10,12 @@ import {
 } from '../src/claim.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const MIGRATION = readFileSync(join(here, '..', 'db', 'migrations', '001_init.sql'), 'utf8');
+// The base schema, plus the migrations the claim SQL depends on: it reads
+// notifications_outbox.send_after, which 020 adds. 001 alone is a schema the claimer
+// cannot run against, and a test proving nothing is worse than no test.
+const MIGRATION = ['001_init.sql', '020_outbox_send_after.sql']
+  .map((f) => readFileSync(join(here, '..', 'db', 'migrations', f), 'utf8'))
+  .join('\n');
 const BUG_COLS = `(project_id, milestone_id, bug_number, reporter_id, severity, title_vi, body_vi)`;
 
 /**
@@ -186,6 +191,22 @@ test('the outbox claim has the same reclaim behaviour', async () => {
   const again = await claimOutbox(db, ids.dev);
   assert.ok(again, 'expired sending lease must be reclaimable');
   assert.equal(again.attempts, 2);
+});
+
+test('a digest inside its window is claimable but not yet due', async () => {
+  const { db, ids } = await fresh();
+  await db.query(
+    `INSERT INTO notifications_outbox (kind, project_id, subject_id, recipient_id, dedupe_key, send_after)
+     VALUES ('bug.activity',$1,$2,$3,'k-wait', now() + interval '10 minutes')`,
+    [ids.projA, ids.mileA, ids.tester]);
+  const { claimOutbox } = await import('../src/claim.js');
+
+  assert.equal(await claimOutbox(db, ids.admin), null,
+    'the worker must not send a digest before its window closes');
+
+  await db.query(`UPDATE notifications_outbox SET send_after = now() - interval '1 second'`);
+  const claimed = await claimOutbox(db, ids.admin);
+  assert.equal(claimed.status, 'sending', 'and then it is due like any other row');
 });
 
 // ═══════════════ identity & numbering ═══════════════

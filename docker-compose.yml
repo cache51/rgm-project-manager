@@ -47,6 +47,9 @@ x-common-env: &common-env
   # see a project silently works nothing — leave-app sat invisible for a day).
   # Empty means no auto-grant, which stays the default.
   RGM_AGENT_EMAIL: ${RGM_AGENT_EMAIL:-}
+  # How long a bug's activity digest waits before sending, so a burst of comments is
+  # one mail instead of ten. Empty/unset = 600000 (ten minutes).
+  RGM_ACTIVITY_WINDOW_MS: ${RGM_ACTIVITY_WINDOW_MS:-}
 
 x-owner-env: &owner-env
   <<: *common-env

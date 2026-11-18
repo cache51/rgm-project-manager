@@ -89,8 +89,11 @@ export async function enqueueRetestNotifications(db, {
   projectId, bugId, code, titleVi = null, projectName = null, attempt
 }) {
   const who = await db.query(
-    `SELECT b.reporter_id, u.email AS reporter_email
-       FROM bugs b LEFT JOIN users u ON u.id = b.reporter_id
+    `SELECT b.reporter_id, u.email AS reporter_email,
+            b.retest_assignee_id AS assignee_id, a.email AS assignee_email
+       FROM bugs b
+       LEFT JOIN users u ON u.id = b.reporter_id
+       LEFT JOIN users a ON a.id = b.retest_assignee_id
       WHERE b.id = $1`, [bugId]);
   const reporterId = who.rows[0]?.reporter_id ?? null;
   const reporterEmail = who.rows[0]?.reporter_email ?? null;
@@ -107,6 +110,11 @@ export async function enqueueRetestNotifications(db, {
     audience.push({ userId, email });
   };
   add(reporterEmail, reporterId);            // first = primary: the one asked to verify
+  // The assigned tester is being asked to verify too, and need not be the reporter:
+  // without this the notice went to the filer while the person told to check it was
+  // never mailed. Not added to the bug's visible address list — this is an audience,
+  // not a standing subscription.
+  add(who.rows[0]?.assignee_email, who.rows[0]?.assignee_id ?? null);
   for (const w of watchers.rows) add(w.email);
   if (!audience.length) return { recipients: 0, queued: 0 };
 
@@ -206,6 +214,91 @@ export async function enqueueQuestionNotifications(db, {
 }
 
 /**
+ * Tell the people involved that a bug moved.
+ *
+ * A comment or a status change is the thing everyone actually wants to hear about, and
+ * neither mailed at all. Mailing each one the moment it happens would be 330 mails a
+ * month on current volume — people stop reading those. So this coalesces: the first
+ * change opens a row that waits `windowMs`, later changes append to it, and the worker
+ * sends one message per bug per window.
+ *
+ * Who: the reporter, the bug's addresses, and the project's developers and admins —
+ * everyone except whoever made the change, who evidently already knows.
+ */
+export async function enqueueActivityNotifications(db, {
+  projectId, bugId, code, titleVi, projectName, event, actorEmail, windowMs = 600000
+}) {
+  if (!event?.text) return { queued: 0 };
+
+  // Ordered, and not by accident: the person the bug is about first (the reporter),
+  // then anyone explicitly attached, then the developers, then admins. Someone has to
+  // be in To:, and "who is most likely to act on this" is the useful answer.
+  const audience = await db.query(
+    `SELECT email FROM (
+       SELECT u.email AS email, 1 AS rank
+         FROM bugs b JOIN users u ON u.id = b.reporter_id WHERE b.id = $1
+       UNION ALL
+       SELECT bw.email, 2 FROM bug_watchers bw WHERE bw.bug_id = $1
+       UNION ALL
+       SELECT u.email, 3 FROM memberships m JOIN users u ON u.id = m.user_id
+        WHERE m.project_id = $2 AND m.revoked_at IS NULL AND m.role = 'developer'
+       UNION ALL
+       SELECT u.email, 4 FROM memberships m JOIN users u ON u.id = m.user_id
+        WHERE m.project_id = $2 AND m.revoked_at IS NULL AND m.role = 'admin'
+     ) a
+     WHERE email IS NOT NULL
+     GROUP BY email
+     ORDER BY MIN(rank), email`, [bugId, projectId]);
+
+  const actor = String(actorEmail ?? '').trim().toLowerCase();
+  const recipients = [...new Set(audience.rows.map((r) => String(r.email).trim().toLowerCase()))]
+    .filter((e) => e && e !== actor);
+  if (!recipients.length) return { queued: 0, reason: 'nobody else to tell' };
+
+  const entry = {
+    at: new Date().toISOString(),
+    actor: actorEmail ?? null,
+    text: String(event.text).slice(0, 240)
+  };
+
+  // Still inside its window: append. `send_after > now()` is also what stops the worker
+  // from having claimed it, so this append cannot race a send that is already in flight.
+  if (windowMs > 0) {
+    const open = await db.query(
+      `SELECT id, payload FROM notifications_outbox
+        WHERE kind = 'bug.activity' AND subject_id = $1 AND status = 'pending'
+          AND send_after > now()
+        ORDER BY created_at DESC LIMIT 1`, [bugId]);
+    if (open.rows.length) {
+      const row = open.rows[0];
+      const payload = typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload;
+      const events = [...(payload.events ?? []), entry].slice(-20);
+      await db.query(
+        `UPDATE notifications_outbox SET payload = $2 WHERE id = $1 AND status = 'pending'`,
+        [row.id, JSON.stringify({ ...payload, events })]);
+      return { queued: 0, appended: true, id: row.id, events: events.length };
+    }
+  }
+
+  const [primary, ...cc] = recipients;
+  const inserted = await db.query(
+    `INSERT INTO notifications_outbox
+       (kind, project_id, subject_id, recipient_email, cc_recipients, dedupe_key, payload, send_after)
+     VALUES ('bug.activity', $1, $2, $3, $4, $5, $6,
+             now() + make_interval(secs => $7::int))
+     ON CONFLICT (dedupe_key) DO NOTHING
+     RETURNING id`,
+    [projectId, bugId, primary,
+      // Always an array: the column is NOT NULL, and a bug with one reader is normal.
+      JSON.stringify(cc),
+      `bug.activity:${bugId}:${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      JSON.stringify({ code, title: titleVi, projectName, events: [entry] }),
+      Math.round(windowMs / 1000)]);
+  if (!inserted.rows.length) return { queued: 0 };
+  return { queued: 1, id: inserted.rows[0].id, recipients: recipients.length };
+}
+
+/**
  * Compose the human-facing message.
  *
  * This belongs here rather than in the mailer: what a notification says is a
@@ -250,6 +343,26 @@ export function composeNotification(n, { baseUrl = null } = {}) {
         'Developer đã đánh dấu lỗi này là đã sửa. Hãy kiểm tra lại trên bản dựng mới,',
         'rồi xác nhận đã sửa hoặc trả lại kèm ghi chú.',
         '',
+        baseUrl ?? '(chưa cấu hình địa chỉ ứng dụng)',
+        '',
+        '-- ',
+        `Thông báo: ${n.kind}`,
+        `Mã: ${n.dedupe_key}`
+      ].filter((line) => line !== null).join('\n')
+    };
+  }
+  if (n.kind === 'bug.activity') {
+    const code = payload.code ?? 'bug';
+    const events = Array.isArray(payload.events) ? payload.events : [];
+    return {
+      subject: `${where}${code} — ${events.length} cập nhật`,
+      body: [
+        payload.projectName ? `Dự án: ${payload.projectName}` : null,
+        `${code}${payload.title ? ` — ${payload.title}` : ''}`,
+        '',
+        ...events.map((e) => `- ${e.actor ?? '(không rõ)'}: ${e.text}`),
+        '',
+        'Xem đầy đủ trên ứng dụng:',
         baseUrl ?? '(chưa cấu hình địa chỉ ứng dụng)',
         '',
         '-- ',
@@ -362,12 +475,15 @@ export async function runOutbox(db, sender, { workerId, max = 50,
         subject: message.subject,
         body: message.body
       });
+      const refused = res?.refused ?? [];
       await db.query(
         `UPDATE notifications_outbox
-            SET status = 'sent', sent_at = now(), provider_message_id = $1, error = NULL
-          WHERE id = $2 AND claimed_by = $3`,
-        [res?.messageId ?? null, n.id, workerId]);
-      results.push({ id: n.id, status: 'sent', messageId: res?.messageId ?? null });
+            SET status = 'sent', sent_at = now(), provider_message_id = $1, error = $3
+          WHERE id = $2 AND claimed_by = $4`,
+        [res?.messageId ?? null, n.id,
+          refused.length ? `delivered without: ${refused.map((r) => r.email).join(', ')}` : null,
+          workerId]);
+      results.push({ id: n.id, status: 'sent', messageId: res?.messageId ?? null, refused });
     } catch (err) {
       // Release the claim with a backoff window; the lease doubles as the delay.
       await db.query(
