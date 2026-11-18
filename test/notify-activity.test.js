@@ -102,6 +102,23 @@ describe('a bug that moves tells the people involved', () => {
     assert.match(sent[0].body, /Và sai mã hàng/);
   });
 
+  test('a window that mixes people reaches all of them — including the reporter', async () => {
+    // The reporter writes first, the developer moves the bug inside the same window.
+    // The first version decided the addresses from the first change, so the developer's
+    // move went to a row the reporter was not on — the one thing they needed.
+    const bug = await fileBug(w.testerClient, w.project.id, { milestoneId: ms });
+    await w.testerClient.post(`/api/bugs/${bug.id}/comments`, { note: 'Bị lỗi khi lưu' });
+    await w.devClient.post(`/api/bugs/${bug.id}/status`, { action: 'start_fixing' });
+
+    const rows = await rowsFor(bug.id);
+    assert.equal(rows.length, 1, 'still one mail');
+    const payload = asArray(rows[0].payload);
+    assert.equal(payload.events.length, 2);
+    assert.equal(rows[0].recipient_email, 'tester@rgm.example',
+      'the reporter hears the developer move it');
+    assert.ok(ccEmails(rows[0]).includes('dev@rgm.example'));
+  });
+
   test('a status change mails the tester when a developer moves the bug', async () => {
     const bug = await fileBug(w.testerClient, w.project.id, { milestoneId: ms });
     const res = await w.devClient.post(`/api/bugs/${bug.id}/status`,

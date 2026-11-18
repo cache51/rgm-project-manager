@@ -251,14 +251,32 @@ export async function enqueueActivityNotifications(db, {
      ORDER BY MIN(rank), email`, [bugId, projectId]);
 
   const actor = String(actorEmail ?? '').trim().toLowerCase();
-  const recipients = [...new Set(audience.rows.map((r) => String(r.email).trim().toLowerCase()))]
-    .filter((e) => e && e !== actor);
-  if (!recipients.length) return { queued: 0, reason: 'nobody else to tell' };
+  const involved = [...new Set(audience.rows.map((r) => String(r.email).trim().toLowerCase()))]
+    .filter(Boolean);
+  // Everyone except someone whose words are the whole mail: a comment you wrote and
+  // only you know about is not news to you.
+  const selfOnly = involved.filter((e) => e !== actor);
+  if (!selfOnly.length) return { queued: 0, reason: 'nobody else to tell' };
 
   const entry = {
     at: new Date().toISOString(),
     actor: actorEmail ?? null,
     text: String(event.text).slice(0, 240)
+  };
+
+  /** Who the row is addressed to, given the events it now carries.
+   *
+   * The window merges events from different people, so the actor filter has to be
+   * applied to the whole row rather than per change: the first comment used to decide
+   * the addresses, and when the reporter wrote it first, the developer's later status
+   * change — the thing the reporter most needs — went to a row the reporter was not
+   * on. Only when every event in the row is one person's do the others alone get it.
+   */
+  const addressFor = (everyone, events) => {
+    const actors = new Set(events.map((e) => e.actor));
+    if (actors.size !== 1) return everyone;
+    const only = [...actors][0];
+    return everyone.filter((e) => e !== only);
   };
 
   // Still inside its window: append. `send_after > now()` is also what stops the worker
@@ -273,14 +291,20 @@ export async function enqueueActivityNotifications(db, {
       const row = open.rows[0];
       const payload = typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload;
       const events = [...(payload.events ?? []), entry].slice(-20);
+      const everyone = [...new Set([...(payload.audience ?? []), ...involved])];
+      const recipients = addressFor(everyone, events);
+      if (!recipients.length) return { queued: 0, appended: true, id: row.id };
       await db.query(
-        `UPDATE notifications_outbox SET payload = $2 WHERE id = $1 AND status = 'pending'`,
-        [row.id, JSON.stringify({ ...payload, events })]);
+        `UPDATE notifications_outbox
+            SET payload = $2, recipient_email = $3, cc_recipients = $4
+          WHERE id = $1 AND status = 'pending'`,
+        [row.id, JSON.stringify({ ...payload, audience: everyone, events }),
+          recipients[0], JSON.stringify(recipients.slice(1))]);
       return { queued: 0, appended: true, id: row.id, events: events.length };
     }
   }
 
-  const [primary, ...cc] = recipients;
+  const recipients = selfOnly;
   const inserted = await db.query(
     `INSERT INTO notifications_outbox
        (kind, project_id, subject_id, recipient_email, cc_recipients, dedupe_key, payload, send_after)
@@ -288,11 +312,11 @@ export async function enqueueActivityNotifications(db, {
              now() + make_interval(secs => $7::int))
      ON CONFLICT (dedupe_key) DO NOTHING
      RETURNING id`,
-    [projectId, bugId, primary,
+    [projectId, bugId, recipients[0],
       // Always an array: the column is NOT NULL, and a bug with one reader is normal.
-      JSON.stringify(cc),
+      JSON.stringify(recipients.slice(1)),
       `bug.activity:${bugId}:${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      JSON.stringify({ code, title: titleVi, projectName, events: [entry] }),
+      JSON.stringify({ code, title: titleVi, projectName, audience: involved, events: [entry] }),
       Math.round(windowMs / 1000)]);
   if (!inserted.rows.length) return { queued: 0 };
   return { queued: 1, id: inserted.rows[0].id, recipients: recipients.length };
