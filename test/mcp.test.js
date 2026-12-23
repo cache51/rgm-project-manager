@@ -269,6 +269,30 @@ describe('the project the agent works', () => {
     }
   });
 
+  test('the machine-wide selection reads by name, not by UUID', async () => {
+    const app = await stubApp();
+    const plain = await mkTmp('rgm-mcp-plain-');
+    const cfgDir = await mkTmp('rgm-mcp-cfg-');
+    const cfgPath = join(cfgDir, 'config.json');
+    await writeFile(cfgPath, JSON.stringify({
+      url: app.url, token: 't', projectId: 'p-warehouse', projectName: 'Fabric Warehouse'
+    }));
+    // Undefined, not '': the session helper defaults RGM_URL/RGM_TOKEN to empty
+    // strings, and '' ?? config.url stays '' — the config file would be ignored.
+    const s = await open({ RGM_URL: undefined, RGM_TOKEN: undefined, RGM_CONFIG: cfgPath },
+      { cwd: plain });
+    try {
+      const res = await s.request('tools/call', { name: 'rgm_list_bugs', arguments: {} });
+      const out = res.result.content[0].text;
+      assert.match(out, /^project: Fabric Warehouse\s+\(from .*machine-wide\)/,
+        'the header names the board an agent is working, not a bare id');
+      assert.deepEqual(app.seen, ['p-warehouse']);
+    } finally {
+      s.stop();
+      await app.stop();
+    }
+  });
+
   test('a session path with Vietnamese characters survives the file URI', async () => {
     const app = await stubApp();
     const plain = await mkdtemp(join(tmpdir(), 'rgm-mcp-plain-'));

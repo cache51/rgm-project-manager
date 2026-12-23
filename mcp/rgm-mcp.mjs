@@ -47,11 +47,14 @@ async function loadConfig() {
   // this server was started in (the repository the agent is working in), then the
   // environment, then the machine-wide selection.
   const projectId = file.projectId ?? null;
+  // The name goes with it so the "which board am I on" header reads "Cutting Table"
+  // rather than a UUID — an agent cannot tell those apart at a glance.
+  const projectName = file.projectName ?? null;
   if (!url || !token) {
     throw new Error('no RGM credentials — run: rgm login --url <app-url> --token <api-token>'
       + ` (looked in ${CONFIG_PATH})`);
   }
-  return { url: String(url).replace(/\/+$/, ''), token, projectId };
+  return { url: String(url).replace(/\/+$/, ''), token, projectId, projectName };
 }
 
 async function call(method, path, body) {
@@ -99,7 +102,9 @@ async function projectInfo(wanted) {
   const cfg = await loadConfig();
   const resolved = await resolveProject({
     cwd: [...clientRoots(), process.cwd()],   // session repository first
-    config: { projectId: cfg.projectId },
+    // projectName too: without it the header prints a bare UUID and an agent has no
+    // way to tell "Cutting Table" from the wrong board at a glance.
+    config: { projectId: cfg.projectId, projectName: cfg.projectName },
     env: process.env
   });
   if (resolved) {
