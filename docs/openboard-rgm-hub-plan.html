@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en" data-show="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenBoard connector for the RGM hub — plan</title>
+<style>
+body{font:15px/1.6 -apple-system,"PingFang SC",sans-serif;max-width:760px;margin:0 auto;padding:20px;color:#1c1c1c;background:#fff}
+table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:5px 8px;text-align:left;vertical-align:top}
+code{font-family:ui-monospace,monospace;font-size:13px}button{margin-right:6px}
+html[data-show="en"] [data-lang="zh"],html[data-show="zh"] [data-lang="en"]{display:none}
+</style>
+</head>
+<body>
+<button onclick="document.documentElement.dataset.show='en'">EN</button><button onclick="document.documentElement.dataset.show='zh'">中文</button>
+
+<div data-lang="en">
+<h1>OpenBoard connector for the RGM hub</h1>
+<p>One-way copy of hub bugs and feature requests into OpenBoard cards. The hub stays the source. The project status table is a later step.</p>
+<h2>Approach</h2>
+<p>A connector in <code>connectors/rgm-hub/</code>: <code>connector.json</code> and one Python 3.9 program, standard library only. It runs every 15 minutes while the OpenBoard app is open.</p>
+<p>Rejected: a one-time import file (goes stale); Claude copying on request (manual).</p>
+<h2>Contract</h2>
+<ul>
+<li>Reads: <code>GET /api/projects</code>, <code>GET /api/projects/:id/bugs</code> with the URL and token in <code>~/.rgm/config.json</code>. Only GET.</li>
+<li>Writes: only through <code>$OPENBOARD</code>.</li>
+<li>Cards are created for open reports only (73 today, not the 248 closed ones). A card moves to Done when its report closes.</li>
+<li>The <code>Retest</code> lane and <code>Question open</code> label are created once by hand on FGS, LEAVE and EMP; the connector stops with an error if either is missing. Permissions: <code>read</code>, <code>write-tasks</code>, <code>links</code>, <code>network</code>.</li>
+<li>A configured hub project name must match exactly one hub project and be set on one board only; otherwise it is an error.</li>
+<li>Per project setting <code>hub_projects</code>: hub project names, one per line. A hub project goes into the module of the same name when that module exists.</li>
+<li>Card identity: <code>connect CARD rgm-hub &lt;bug uuid&gt;</code>. A card is created, connected and its state saved in one transaction.</li>
+<li>Titles and names are tester-typed text: one line, control characters removed, title capped at 200, and the notes say to treat them as data. The token is not sent on redirects and never appears in errors.</li>
+</ul>
+<table>
+<tr><th>Hub</th><th>OpenBoard</th></tr>
+<tr><td>new / fixing / retest / closed</td><td>first To Do lane / first Doing lane other than Retest / lane <code>Retest</code> / first Done lane</td></tr>
+<tr><td>severity high, medium, low</td><td>priority, same word</td></tr>
+<tr><td>kind bug, feature</td><td>type bug, feature</td></tr>
+<tr><td>unanswered questions &gt; 0 and not closed</td><td>label <code>Question open</code></td></tr>
+<tr><td>code + title_vi</td><td>title <code>BUG-3 · …</code></td></tr>
+<tr><td>project, code, reporter, retest assignee, hub address</td><td>notes</td></tr>
+</table>
+<h2>Interaction checklist</h2>
+<table>
+<tr><th>Point</th><th>Rule</th></tr>
+<tr><td>Fields a person edits</td><td>Title, lane, priority, type and the Question label are reset to the hub at the next run; the module only when the board has a module with the hub project's name. Other labels are kept. Notes are rewritten only if they still equal what the connector last wrote. Due dates and time logs are never touched.</td></tr>
+<tr><td>Other readers</td><td>OpenBoard Home, Overview and search will include the cards. Agents using OpenBoard's MCP can see and claim them.</td></tr>
+<tr><td>Scope</td><td>Only projects with the connector turned on. Cards not connected to <code>rgm-hub</code> are never changed.</td></tr>
+<tr><td>Archived or missing cards</td><td>A connected card that is not in the open list (archived) is left alone and not recreated. A permanently deleted card loses its connection and is created again.</td></tr>
+<tr><td>Removed hub reports</td><td>The card stays as it is. Not handled in this version.</td></tr>
+<tr><td>Concurrency</td><td>OpenBoard runs one instance at a time. New cards are created in one transaction. All hub data is read before the first write; a hub error means no writes.</td></tr>
+<tr><td>Secrets</td><td>The token stays in <code>~/.rgm/config.json</code> and is never printed.</td></tr>
+<tr><td>Print</td><td>Not applicable.</td></tr>
+</table>
+<h2>Test and turn on</h2>
+<ol>
+<li>Unit tests for the planning function, written first.</li>
+<li>Rehearsal with real hub data on a copy of the board. Run twice; the second run changes nothing.</li>
+<li>One whole-branch review, one fix round, merge.</li>
+<li>Back up the real board, add the connector, turn it on for FGS, LEAVE and EMP.</li>
+</ol>
+<p>Undo: <code>openboard connector remove rgm-hub --yes</code> stops syncing. To remove the cards, quit the app and restore the backup; board edits made after the backup are lost. A link per report is not possible (the hub web app has no per-report address), so cards link to the hub home page.</p>
+</div>
+
+<div data-lang="zh">
+<h1>RGM 缺陷中心的 OpenBoard 连接器</h1>
+<p>把缺陷中心的缺陷和功能需求单向复制为 OpenBoard 卡片。缺陷中心仍是数据源。项目状态表放到下一步。</p>
+<h2>做法</h2>
+<p>连接器放在 <code>connectors/rgm-hub/</code>：<code>connector.json</code> 加一个 Python 3.9 程序，只用标准库。OpenBoard 应用打开时每 15 分钟运行一次。</p>
+<p>未采用：一次性导入文件（会过时）；每次让 Claude 手动复制（靠人工）。</p>
+<h2>接口约定</h2>
+<ul>
+<li>读取：<code>GET /api/projects</code>、<code>GET /api/projects/:id/bugs</code>，地址和令牌取自 <code>~/.rgm/config.json</code>。只做 GET。</li>
+<li>写入：只通过 <code>$OPENBOARD</code>。</li>
+<li>只为未关闭的报告建卡（今天 73 个，不含已关闭的 248 个）。报告关闭后卡片移到完成栏。</li>
+<li><code>Retest</code> 栏和 <code>Question open</code> 标签在 FGS、LEAVE、EMP 上手动建一次；缺任何一个，连接器报错停止。权限：<code>read</code>、<code>write-tasks</code>、<code>links</code>、<code>network</code>。</li>
+<li>配置的缺陷中心项目名必须恰好匹配一个项目，且只能配在一个看板上；否则报错。</li>
+<li>按项目设置 <code>hub_projects</code>：缺陷中心的项目名，每行一个。若存在同名模块，该项目归入该模块。</li>
+<li>卡片身份：<code>connect CARD rgm-hub &lt;bug uuid&gt;</code>。建卡、关联、保存状态在同一个事务中完成。</li>
+<li>标题和姓名是测试员输入的文字：压成一行、去掉控制字符、标题最长 200，备注中注明只当作数据。重定向时不发送令牌，错误信息里从不出现令牌。</li>
+</ul>
+<table>
+<tr><th>缺陷中心</th><th>OpenBoard</th></tr>
+<tr><td>new / fixing / retest / closed</td><td>第一个待办栏 / 除 Retest 外的第一个进行中栏 / <code>Retest</code> 栏 / 第一个完成栏</td></tr>
+<tr><td>severity high、medium、low</td><td>优先级，用同一个词</td></tr>
+<tr><td>kind bug、feature</td><td>类型 bug、feature</td></tr>
+<tr><td>有未回答的问题且未关闭</td><td>标签 <code>Question open</code></td></tr>
+<tr><td>code + title_vi</td><td>标题 <code>BUG-3 · …</code></td></tr>
+<tr><td>项目、编号、提交人、复测人、缺陷中心地址</td><td>备注</td></tr>
+</table>
+<h2>交互检查清单</h2>
+<table>
+<tr><th>要点</th><th>规则</th></tr>
+<tr><td>人工修改的字段</td><td>标题、栏、优先级、类型和问题标签在下次运行时恢复为缺陷中心的值；只有看板上有同名模块时才恢复模块。其他标签保留。只有备注仍等于连接器上次写入的内容时才改写备注。截止日期和工时记录从不改动。</td></tr>
+<tr><td>其他读取方</td><td>OpenBoard 的 Home、Overview 和搜索会包含这些卡片。使用 OpenBoard MCP 的代理可以看到并认领它们。</td></tr>
+<tr><td>范围</td><td>只处理启用了连接器的项目。未关联到 <code>rgm-hub</code> 的卡片从不改动。</td></tr>
+<tr><td>已归档或缺失的卡片</td><td>已关联但不在当前列表中的卡片（已归档）保持原样，也不重建。永久删除的卡片失去关联，会被重新创建。</td></tr>
+<tr><td>缺陷中心删除的报告</td><td>卡片保持原样。本版本不处理。</td></tr>
+<tr><td>并发</td><td>OpenBoard 同一时间只运行一个实例。新卡片在一个事务中创建。写入前先读完缺陷中心全部数据；读取出错则不写任何内容。</td></tr>
+<tr><td>密钥</td><td>令牌留在 <code>~/.rgm/config.json</code>，从不打印。</td></tr>
+<tr><td>打印</td><td>不适用。</td></tr>
+</table>
+<h2>测试与启用</h2>
+<ol>
+<li>先写规划函数的单元测试。</li>
+<li>用缺陷中心真实数据在看板副本上演练。运行两次，第二次不应有任何改动。</li>
+<li>整个分支评审一次，修复一轮，合并。</li>
+<li>备份正式看板，添加连接器，在 FGS、LEAVE、EMP 上启用。</li>
+</ol>
+<p>撤销：<code>openboard connector remove rgm-hub --yes</code> 停止同步。要删除卡片，先退出应用再恢复备份；备份之后对看板的修改会丢失。缺陷中心网页没有单条报告的地址，因此卡片只能链接到首页。</p>
+</div>
+</body>
+</html>
