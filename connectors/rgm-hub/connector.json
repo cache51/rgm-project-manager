@@ -1,0 +1,15 @@
+{
+  "id": "rgm-hub",
+  "name": "RGM hub",
+  "version": "0.1.0",
+  "run": { "macos": "bin/rgm-hub", "linux": "bin/rgm-hub" },
+  "mode": "schedule",
+  "every": "15m",
+  "permissions": ["read", "write-tasks", "links", "network"],
+  "check": true,
+  "settings": [],
+  "project_settings": [
+    { "key": "hub_projects", "label": "Hub projects, one name per line", "type": "list", "required": true }
+  ],
+  "contract": 1
+}

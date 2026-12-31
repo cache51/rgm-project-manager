@@ -1,0 +1,231 @@
+#!/usr/bin/python3
+"""RGM hub -> OpenBoard, one way. Reads the hub with the token in ~/.rgm/config.json
+(GET only) and writes only through the openboard command. See ../../README.md."""
+import json
+import os
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+
+NAME = "rgm-hub"
+QUESTION = "Question open"
+RETEST = "Retest"
+
+
+class Stop(Exception):
+    """A problem a person has to fix; shown on the connector's row."""
+
+
+def say(**message):
+    print(json.dumps(message), flush=True)
+
+
+def config():
+    path = os.environ.get("RGM_CONFIG") or os.path.expanduser("~/.rgm/config.json")
+    try:
+        with open(path, encoding="utf-8") as file:
+            found = json.load(file)
+        return found["url"].rstrip("/"), found["token"]
+    except (OSError, ValueError, KeyError):
+        raise Stop(f"No hub address and token in {path}. Run: rgm login") from None
+
+
+def get(url, token, path):
+    request = urllib.request.Request(url + path, headers={"authorization": f"Bearer {token}"})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        raise Stop(f"Hub answered {error.code} for {path}") from None
+    except (OSError, ValueError) as error:
+        raise Stop(f"Hub unreachable at {url}: {getattr(error, 'reason', error)}") from None
+
+
+def openboard(*args, stdin=None):
+    done = subprocess.run([os.environ["OPENBOARD"], *args], input=stdin, capture_output=True, encoding="utf-8")
+    if done.returncode != 0:
+        raise Stop(done.stderr.strip() or f"openboard {args[0]} failed")
+    return json.loads(done.stdout) if done.stdout.strip() else None
+
+
+def batch(tool, calls):
+    lines = "".join(json.dumps({"tool": tool, "args": args}) + "\n" for args in calls)
+    return openboard("batch", stdin=lines)["answers"]
+
+
+def pick(value, hub_projects):
+    """The hub projects named in the setting; a name the hub does not have is an error."""
+    lines = value if isinstance(value, list) else (value or "").splitlines()
+    names = [line.strip() for line in lines if line.strip()]
+    by_name = {p["name"]: p for p in hub_projects}
+    unknown = [n for n in names if n not in by_name]
+    if unknown:
+        raise Stop("The hub has no project named: " + ", ".join(unknown))
+    return [by_name[n] for n in names]
+
+
+def names_of(items):
+    return [i["name"] if isinstance(i, dict) else i for i in items]
+
+
+def lane_names(board):
+    def first(status):
+        return next((l["name"] for l in board["lanes"] if l["status"] == status and l["name"] != RETEST), None)
+
+    found = {
+        "new": first("todo"),
+        "fixing": first("doing"),
+        "retest": next((l["name"] for l in board["lanes"] if l["name"] == RETEST), None),
+        "closed": first("done"),
+    }
+    if None in found.values() or QUESTION not in names_of(board["labels"]):
+        raise Stop(f"A project needs To Do, Doing, Done and '{RETEST}' lanes and a '{QUESTION}' label")
+    return found
+
+
+def wanted(project, report, board, url):
+    """The card a hub report should be."""
+    notes = [f"From the RGM hub: {project}, {report['code']}"]
+    if report.get("reporter"):
+        notes.append(f"Reporter: {report['reporter']}")
+    if report.get("retest_assignee"):
+        notes.append(f"Retest: {report['retest_assignee']}")
+    notes += [f"Hub: {url}", f"rgm:{report['id']}"]
+    asked = report.get("openQuestions") and report["status"] != "closed"
+    card = {
+        "title": " ".join(f"{report['code']} · {report['title_vi']}".split()),
+        "status": lane_names(board)[report["status"]],
+        "priority": report["severity"],
+        "type": report["kind"],
+        "labels": [QUESTION] if asked else [],
+        "notes": "\n".join(notes),
+    }
+    if project in names_of(board["modules"]):
+        card["module"] = project
+    return card
+
+
+def plan(board, reports, cards, connections, url):
+    """What to create, what to change, and which notes to look at again."""
+    out = {"create": [], "update": [], "notes": []}
+    lane_names(board)
+    for project, report in reports:
+        want = wanted(project, report, board, url)
+        link = connections.get(report["id"])
+        if link is None:
+            if report["status"] != "closed":
+                out["create"].append({**want, "uuid": report["id"]})
+            continue
+        card = cards.get(link["id"])
+        if card is None:  # archived, or moved to another project by a person
+            continue
+        change = {f: want[f] for f in ("title", "priority", "type", "module")
+                  if f in want and card.get(f) != want[f]}
+        if card["lane"] != want["status"]:
+            change["status"] = want["status"]
+        has = QUESTION in card["labels"]
+        if want["labels"] and not has:
+            change["add_labels"] = [QUESTION]
+        if has and not want["labels"]:
+            change["remove_labels"] = [QUESTION]
+        if change:
+            out["update"].append({"id": card["id"], **change})
+        agreed = (link.get("agreed") or {}).get("notes")
+        if agreed != want["notes"]:
+            out["notes"].append((card["id"], want["notes"], agreed))
+    return out
+
+
+def may_rewrite(current, agreed):
+    return agreed is not None and current == agreed
+
+
+def unconnected(reports, cards, connections):
+    """Cards this connector made whose `connect` never happened, found by the marker in their notes."""
+    linked = {c["id"] for c in connections.values()}
+    missing = {f"rgm:{r['id']}": r["id"] for _, r in reports if r["id"] not in connections}
+    found = []
+    for card in cards.values():
+        if not missing or card["id"] in linked or not card.get("has_notes"):
+            continue
+        for line in (openboard("show", card["id"]).get("notes") or "").splitlines():
+            if line in missing:
+                found.append((card["id"], missing.pop(line)))
+                break
+    return found
+
+
+def remember(card_id, notes):
+    openboard("connect-state", card_id, NAME, json.dumps({"notes": notes}))
+
+
+def apply(key, todo, url):
+    if todo["create"]:
+        made = batch("create_task", [{"project": key, **{k: v for k, v in c.items() if k != "uuid"}}
+                                     for c in todo["create"]])
+        for new, card in zip(todo["create"], made):
+            openboard("connect", card["id"], NAME, new["uuid"], "--url", url)
+            remember(card["id"], new["notes"])
+    if todo["update"]:
+        batch("update_task", todo["update"])
+    for card_id, notes, agreed in todo["notes"]:
+        if may_rewrite(openboard("show", card_id).get("notes"), agreed):
+            openboard("edit", card_id, "--notes", notes)
+        remember(card_id, notes)
+
+
+def run(settings, url, token):
+    hub_projects = get(url, token, "/api/projects")["projects"]
+    # Read all of the hub before the first write, so a hub error changes nothing.
+    targets = []
+    for project in settings["projects"]:
+        chosen = pick(project.get("settings", {}).get("hub_projects"), hub_projects)
+        targets.append((project["key"], [(h["name"], r) for h in chosen
+                                         for r in get(url, token, f"/api/projects/{h['id']}/bugs")["bugs"]]))
+
+    boards = {b["key"]: b for b in openboard("projects")}
+    connections = {c["outside_id"]: c for c in openboard("connections", "--connector", NAME)}
+    planned = []
+    for key, reports in targets:
+        lane_names(boards[key])
+        cards = {c["id"]: c for c in openboard("tasks", key, "--all")}
+        adopt = unconnected(reports, cards, connections)
+        links = {**connections, **{uuid: {"id": card_id, "agreed": None} for card_id, uuid in adopt}}
+        planned.append((key, adopt, plan(boards[key], reports, cards, links, url)))
+
+    for key, adopt, todo in planned:
+        for card_id, uuid in adopt:
+            openboard("connect", card_id, NAME, uuid, "--url", url)
+        apply(key, todo, url)
+
+    still_open = sum(r["status"] != "closed" for _, reports in targets for _, r in reports)
+    new = sum(len(todo["create"]) for _, _, todo in planned)
+    changed = sum(len(todo["update"]) for _, _, todo in planned)
+    say(status=f"{still_open} open reports: {new} new cards, {changed} changed")
+
+
+def main():
+    call = sys.argv[1] if len(sys.argv) > 1 else ""
+    if call not in ("run", "check"):
+        print(f"{NAME} doesn't know '{call}'", file=sys.stderr)
+        return 2
+    try:
+        settings = json.loads(sys.stdin.buffer.read().decode("utf-8") or "{}")
+        settings.setdefault("projects", [])
+        url, token = config()
+        if call == "run":
+            run(settings, url, token)
+        else:
+            hub_projects = get(url, token, "/api/projects")["projects"]
+            for project in settings["projects"]:
+                pick(project.get("settings", {}).get("hub_projects"), hub_projects)
+            say(ok=True, message=f"Hub at {url} has {len(hub_projects)} projects")
+    except Stop as problem:
+        say(**({"ok": False, "message": str(problem)} if call == "check" else {"error": str(problem)}))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

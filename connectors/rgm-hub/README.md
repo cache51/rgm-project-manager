@@ -1,0 +1,38 @@
+# RGM hub connector for OpenBoard
+
+Copies open bugs and feature requests from the RGM hub into
+[OpenBoard](https://github.com/igorsyrbu/openboard) cards, one way. The hub stays the source.
+
+- Reads the hub with the address and token in `~/.rgm/config.json` (`rgm login`). GET only.
+- Makes a card for each open report; moves it to Done when the report closes.
+- Every run resets title, lane, priority, type, module and the `Question open` label to the
+  hub's values. Other labels are kept. Notes you edit are kept.
+- An archived card is left alone. A permanently deleted card comes back at the next run.
+- A report deleted in the hub keeps its card.
+- Runs every 15 minutes while the OpenBoard app is open.
+
+## Turn it on
+
+Each OpenBoard project that takes reports needs a `Retest` lane and a `Question open` label.
+The commands below use a project with key `WEB`.
+
+```bash
+ob=/Applications/OpenBoard.app/Contents/Helpers/openboard
+$ob lane-add WEB Retest --status doing --index 2
+$ob label-add WEB "Question open" --color orange
+$ob connector add connectors/rgm-hub --yes
+$ob connector set rgm-hub hub_projects $'Hub project one\nHub project two' --project WEB
+$ob connector enable rgm-hub --project WEB
+$ob connector enable rgm-hub
+```
+
+A hub project goes into the card's module when the OpenBoard project has a module of the same name.
+
+`$ob connector run rgm-hub` runs it now, `$ob connector log rgm-hub` shows its log, and
+`$ob connector remove rgm-hub --yes` removes it. Cards stay.
+
+## Test
+
+```bash
+/usr/bin/python3 -m unittest test/openboard_rgm_hub_test.py
+```
