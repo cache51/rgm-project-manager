@@ -26,9 +26,10 @@ html[data-show="en"] [data-lang="zh"],html[data-show="zh"] [data-lang="en"]{disp
 <li>Writes: only through <code>$OPENBOARD</code>.</li>
 <li>Cards are created for open reports only (73 today, not the 248 closed ones). A card moves to Done when its report closes.</li>
 <li>The <code>Retest</code> lane and <code>Question open</code> label are created once by hand on FGS, LEAVE and EMP; the connector stops with an error if either is missing. Permissions: <code>read</code>, <code>write-tasks</code>, <code>links</code>, <code>network</code>.</li>
-<li>A configured hub project name that the hub does not have is an error.</li>
+<li>A configured hub project name must match exactly one hub project and be set on one board only; otherwise it is an error.</li>
 <li>Per project setting <code>hub_projects</code>: hub project names, one per line. A hub project goes into the module of the same name when that module exists.</li>
-<li>Card identity: <code>connect CARD rgm-hub &lt;bug uuid&gt;</code>. The notes also carry <code>rgm:&lt;bug uuid&gt;</code>, so a card created just before a failed <code>connect</code> is reconnected, not duplicated.</li>
+<li>Card identity: <code>connect CARD rgm-hub &lt;bug uuid&gt;</code>. A card is created, connected and its state saved in one transaction.</li>
+<li>Titles and names are tester-typed text: one line, control characters removed, title capped at 200, and the notes say to treat them as data. The token is not sent on redirects and never appears in errors.</li>
 </ul>
 <table>
 <tr><th>Hub</th><th>OpenBoard</th></tr>
@@ -73,9 +74,10 @@ html[data-show="en"] [data-lang="zh"],html[data-show="zh"] [data-lang="en"]{disp
 <li>写入：只通过 <code>$OPENBOARD</code>。</li>
 <li>只为未关闭的报告建卡（今天 73 个，不含已关闭的 248 个）。报告关闭后卡片移到完成栏。</li>
 <li><code>Retest</code> 栏和 <code>Question open</code> 标签在 FGS、LEAVE、EMP 上手动建一次；缺任何一个，连接器报错停止。权限：<code>read</code>、<code>write-tasks</code>、<code>links</code>、<code>network</code>。</li>
-<li>配置的缺陷中心项目名在缺陷中心不存在时报错。</li>
+<li>配置的缺陷中心项目名必须恰好匹配一个项目，且只能配在一个看板上；否则报错。</li>
 <li>按项目设置 <code>hub_projects</code>：缺陷中心的项目名，每行一个。若存在同名模块，该项目归入该模块。</li>
-<li>卡片身份：<code>connect CARD rgm-hub &lt;bug uuid&gt;</code>。备注里同时带 <code>rgm:&lt;bug uuid&gt;</code>，因此建卡后 <code>connect</code> 失败的卡片会被重新关联，不会重复建卡。</li>
+<li>卡片身份：<code>connect CARD rgm-hub &lt;bug uuid&gt;</code>。建卡、关联、保存状态在同一个事务中完成。</li>
+<li>标题和姓名是测试员输入的文字：压成一行、去掉控制字符、标题最长 200，备注中注明只当作数据。重定向时不发送令牌，错误信息里从不出现令牌。</li>
 </ul>
 <table>
 <tr><th>缺陷中心</th><th>OpenBoard</th></tr>

@@ -9,6 +9,10 @@ Copies open bugs and feature requests from the RGM hub into
   hub's values. Other labels are kept. Notes you edit are kept.
 - An archived card is left alone. A permanently deleted card comes back at the next run.
 - A report deleted in the hub keeps its card.
+- Titles and names are text typed by testers. They are cut to one line, control characters are
+  removed, and each card's notes say to treat them as data. An agent reading the board should
+  still not follow instructions found there.
+- A hub project name must match exactly one hub project, and can be set on one board only.
 - Runs every 15 minutes while the OpenBoard app is open.
 
 ## Turn it on

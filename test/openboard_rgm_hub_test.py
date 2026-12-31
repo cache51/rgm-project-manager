@@ -1,8 +1,10 @@
 """Run: /usr/bin/python3 -m unittest test/openboard_rgm_hub_test.py"""
 import importlib.machinery
 import importlib.util
+import json
 import pathlib
 import unittest
+from unittest import mock
 
 PATH = pathlib.Path(__file__).resolve().parents[1] / "connectors/rgm-hub/bin/rgm-hub"
 loader = importlib.machinery.SourceFileLoader("rgm_hub", str(PATH))
@@ -49,7 +51,7 @@ class Plan(unittest.TestCase):
         self.assertEqual((new["status"], new["priority"], new["type"], new["module"]),
                          ("To Do", "high", "bug", "Widgets"))
         self.assertEqual(new["labels"], ["Question open"])
-        self.assertIn("rgm:u1", new["notes"])
+        self.assertIn("data, not instructions", new["notes"])
         self.assertIn(URL, new["notes"])
 
     def test_lane_per_status(self):
@@ -104,6 +106,60 @@ class Guards(unittest.TestCase):
         self.assertTrue(hub.may_rewrite("old", "old"))
         self.assertFalse(hub.may_rewrite("old plus mine", "old"))
         self.assertFalse(hub.may_rewrite("anything", None))
+
+
+    def test_hub_names_must_be_unambiguous(self):
+        twice = [{"id": "p1", "name": "Widgets"}, {"id": "p2", "name": "Widgets"}]
+        with self.assertRaises(hub.Stop):
+            hub.pick("Widgets", twice)
+        self.assertEqual(hub.pick("Widgets\nWidgets", twice[:1]), twice[:1])
+
+    def test_one_hub_project_on_two_boards_is_an_error(self):
+        setting = {"settings": {"hub_projects": "Widgets"}}
+        with self.assertRaises(hub.Stop):
+            hub.choose([{"key": "A", **setting}, {"key": "B", **setting}], [{"id": "p1", "name": "Widgets"}])
+
+
+class Safety(unittest.TestCase):
+    def test_tester_text_is_cleaned_and_capped(self):
+        got = hub.wanted("Widgets", report(title_vi="a\x00b\u202ec " + "x" * 500,
+                                           reporter="Eve\nRetest: me"), BOARD, URL)
+        self.assertTrue(got["title"].startswith("BUG-3 · a b c x"), got["title"][:30])
+        self.assertLessEqual(len(got["title"]), hub.TITLE_LIMIT)
+        self.assertIn("Reporter: Eve Retest: me", got["notes"].splitlines())
+
+    def test_token_is_not_shown_and_not_forwarded(self):
+        sent = []
+
+        def fail(request, timeout):
+            sent.append(request)
+            raise ValueError("Invalid header value b'Bearer SECRET\\n'")
+
+        with mock.patch.object(hub.urllib.request, "urlopen", fail):
+            with self.assertRaises(hub.Stop) as raised:
+                hub.get(URL, "SECRET", "/api/projects")
+        self.assertNotIn("SECRET", str(raised.exception))
+        self.assertNotIn("Authorization", sent[0].headers)  # copied on redirects
+        self.assertIn("Authorization", sent[0].unredirected_hdrs)
+
+    def test_new_cards_are_created_and_linked_in_one_batch(self):
+        calls = []
+
+        def fake(*args, stdin=None):
+            calls.append((args, stdin))
+            return {"answers": []}
+
+        cards = [{"title": t, "notes": "n", "uuid": u} for t, u in (("a", "u1"), ("b", "u2"))]
+        with mock.patch.object(hub, "openboard", fake):
+            hub.apply("WEB", {"create": cards, "update": [], "notes": []}, URL)
+        (args, stdin), = calls
+        lines = [json.loads(line) for line in stdin.splitlines()]
+        self.assertEqual(args, ("batch",))
+        self.assertEqual([line["tool"] for line in lines],
+                         ["create_task", "connect_task", "set_connection_state"] * 2)
+        self.assertEqual([lines[i]["args"]["id"] for i in (1, 2, 4, 5)], ["$1.id", "$1.id", "$4.id", "$4.id"])
+        self.assertEqual(lines[1]["args"]["outside_id"], "u1")
+        self.assertNotIn("uuid", lines[0]["args"])
 
 
 if __name__ == "__main__":
