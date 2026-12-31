@@ -5,8 +5,12 @@ Copies open bugs and feature requests from the RGM hub into
 
 - Reads the hub with the address and token in `~/.rgm/config.json` (`rgm login`). GET only.
 - Makes a card for each open report; moves it to Done when the report closes.
-- Every run resets title, lane, priority, type, module and the `Question open` label to the
-  hub's values. Other labels are kept. Notes you edit are kept.
+- Every run resets title, lane, priority, type and the `Question open` label to the hub's
+  values. The module is reset only when the board has a module with the hub project's name;
+  otherwise yours is kept. Other labels are kept. Notes you edit are kept.
+- OpenBoard's stored connection ties a card to its report. `openboard disconnect` on a synced
+  card makes the next run create a second one. Updating, disabling or removing the connector
+  keeps the connections.
 - An archived card is left alone. A permanently deleted card comes back at the next run.
 - A report deleted in the hub keeps its card.
 - Titles and names are text typed by testers. They are cut to one line, control characters are
@@ -32,8 +36,9 @@ $ob connector enable rgm-hub
 
 A hub project goes into the card's module when the OpenBoard project has a module of the same name.
 
-`$ob connector run rgm-hub` runs it now, `$ob connector log rgm-hub` shows its log, and
-`$ob connector remove rgm-hub --yes` removes it. Cards stay.
+`$ob connector run rgm-hub` runs it now and `$ob connector log rgm-hub` shows its log.
+`$ob connector disable rgm-hub` pauses it. `$ob connector remove rgm-hub --yes` removes it and
+its settings. Cards stay either way.
 
 ## Test
 

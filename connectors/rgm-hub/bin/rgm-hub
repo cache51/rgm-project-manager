@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """RGM hub -> OpenBoard, one way. Reads the hub with the token in ~/.rgm/config.json
-(GET only) and writes only through the openboard command. See ../../README.md."""
+(GET only) and writes only through the openboard command. See ../README.md."""
 import http.client
 import json
 import os

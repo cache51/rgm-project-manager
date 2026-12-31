@@ -81,6 +81,11 @@ class Plan(unittest.TestCase):
     def test_no_module_of_that_name(self):
         self.assertNotIn("module", run(report(), project="Other")["create"][0])
 
+    def test_own_module_is_kept_when_the_board_has_none_of_that_name(self):
+        notes = hub.wanted("Other", report(), BOARD, URL)["notes"]
+        out = run(report(), [card(module="Mine")], conn(notes), project="Other")
+        self.assertEqual(out["update"], [])
+
     def test_changed_hub_text_is_reported_for_notes(self):
         out = run(report(retest_assignee="Someone"), [card()], conn(self.notes))
         self.assertEqual(len(out["notes"]), 1)
