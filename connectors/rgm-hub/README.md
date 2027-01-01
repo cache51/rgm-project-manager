@@ -14,7 +14,9 @@ Copies open bugs and feature requests from the RGM hub into
 - An archived card is left alone. A permanently deleted card comes back at the next run.
 - Pointing a hub project at another board makes its open reports again there and archives the old
   cards. Notes you added and time logs stay on the archived cards; pointing back makes new cards
-  and does not restore them. Closed reports keep their old card.
+  and does not restore them. Archiving ends an agent's claim, unblocks cards the old one blocked and
+  leaves its subtasks under it. Closed reports keep their old card, and a card you tied to a report
+  yourself on another board is left alone.
 - A report deleted in the hub keeps its card.
 - Titles and names are text typed by testers. They are cut to one line, control characters are
   removed, and each card's notes say to treat them as data. An agent reading the board should

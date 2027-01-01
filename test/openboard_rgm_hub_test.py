@@ -148,6 +148,13 @@ class Moved(unittest.TestCase):
         out = run(report(), conns=self.links, show=lambda card_id: {"archived": True})
         self.assertEqual(out, {"create": [], "update": [], "notes": []})
 
+    def test_a_card_a_person_tied_by_hand_is_left_alone(self):
+        def show(card_id):
+            raise AssertionError("not ours to look at")
+
+        out = run(report(), conns={"u1": {"id": "OLD-7", "agreed": None}}, show=show)
+        self.assertEqual(out, {"create": [], "update": [], "notes": []})
+
     def test_old_card_is_untied_and_archived_first_in_the_same_batch(self):
         calls = []
         cards = [{"title": "a", "notes": "n", "uuid": "u0"},

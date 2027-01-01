@@ -151,7 +151,8 @@ def plan(board, reports, cards, connections, url, show):
         if link["id"].rsplit("-", 1)[0] != board["key"]:
             # The hub project was pointed at this board. A card can't move between projects, so
             # an open one is made again here and the old card archived, unless a person did that.
-            if report["status"] != "closed" and not show(link["id"]).get("archived"):
+            # A card tied by hand has no agreed state: it is not ours to archive.
+            if link.get("agreed") and report["status"] != "closed" and not show(link["id"]).get("archived"):
                 out["create"].append({**want, "uuid": report["id"], "replaces": link["id"]})
             continue
         card = cards.get(link["id"])
