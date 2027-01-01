@@ -13,6 +13,7 @@ loader.exec_module(hub)
 
 URL = "http://hub.test"
 BOARD = {
+    "key": "WEB",
     "lanes": [
         {"name": "Backlog", "status": "backlog"}, {"name": "To Do", "status": "todo"},
         {"name": "In Progress", "status": "doing"}, {"name": "Retest", "status": "doing"},
@@ -38,8 +39,8 @@ def conn(notes):
     return {"u1": {"id": "WEB-1", "agreed": {"notes": notes}}}
 
 
-def run(r, cards=(), conns=None, board=BOARD, project="Widgets"):
-    return hub.plan(board, [(project, r)], {c["id"]: c for c in cards}, conns or {}, URL)
+def run(r, cards=(), conns=None, board=BOARD, project="Widgets", show=lambda card_id: {}):
+    return hub.plan(board, [(project, r)], {c["id"]: c for c in cards}, conns or {}, URL, show)
 
 
 class Plan(unittest.TestCase):
@@ -76,7 +77,8 @@ class Plan(unittest.TestCase):
                          [{"id": "WEB-1", "status": "Done", "remove_labels": ["Question open"]}])
 
     def test_archived_card_is_left_alone(self):
-        self.assertEqual(run(report(status="fixing"), [], conn("old"))["update"], [])
+        out = run(report(status="fixing"), [], conn("old"))
+        self.assertEqual((out["create"], out["update"]), ([], []))
 
     def test_no_module_of_that_name(self):
         self.assertNotIn("module", run(report(), project="Other")["create"][0])
@@ -123,6 +125,51 @@ class Guards(unittest.TestCase):
         setting = {"settings": {"hub_projects": "Widgets"}}
         with self.assertRaises(hub.Stop):
             hub.choose([{"key": "A", **setting}, {"key": "B", **setting}], [{"id": "p1", "name": "Widgets"}])
+
+
+class Moved(unittest.TestCase):
+    """The hub project now points at this board; its card is still on another."""
+    links = {"u1": {"id": "OLD-7", "agreed": {"notes": "x"}}}
+
+    def test_open_report_is_made_again_here(self):
+        out = run(report(status="fixing"), conns=self.links)
+        new, = out["create"]
+        self.assertEqual((new["replaces"], new["uuid"], new["status"]), ("OLD-7", "u1", "In Progress"))
+        self.assertEqual((out["update"], out["notes"]), ([], []))
+
+    def test_closed_report_keeps_its_old_card_without_a_lookup(self):
+        def show(card_id):
+            raise AssertionError("no lookup for closed reports")
+
+        out = run(report(status="closed"), conns=self.links, show=show)
+        self.assertEqual(out, {"create": [], "update": [], "notes": []})
+
+    def test_a_card_a_person_archived_is_not_made_again(self):
+        out = run(report(), conns=self.links, show=lambda card_id: {"archived": True})
+        self.assertEqual(out, {"create": [], "update": [], "notes": []})
+
+    def test_a_card_a_person_tied_by_hand_is_left_alone(self):
+        def show(card_id):
+            raise AssertionError("not ours to look at")
+
+        out = run(report(), conns={"u1": {"id": "OLD-7", "agreed": None}}, show=show)
+        self.assertEqual(out, {"create": [], "update": [], "notes": []})
+
+    def test_old_card_is_untied_and_archived_first_in_the_same_batch(self):
+        calls = []
+        cards = [{"title": "a", "notes": "n", "uuid": "u0"},
+                 {"title": "b", "notes": "n", "uuid": "u1", "replaces": "OLD-7"}]
+        with mock.patch.object(hub, "openboard", lambda *args, stdin=None: calls.append(stdin)):
+            hub.apply("WEB", {"create": cards, "update": [], "notes": []}, URL)
+        stdin, = calls
+        lines = [json.loads(line) for line in stdin.splitlines()]
+        self.assertEqual([line["tool"] for line in lines],
+                         ["create_task", "connect_task", "set_connection_state", "disconnect_task",
+                          "archive_task", "create_task", "connect_task", "set_connection_state"])
+        self.assertEqual(lines[3]["args"], {"id": "OLD-7", "connector": "rgm-hub"})
+        self.assertEqual(lines[4]["args"], {"id": "OLD-7"})
+        self.assertEqual([lines[i]["args"]["id"] for i in (1, 2, 6, 7)], ["$1.id", "$1.id", "$6.id", "$6.id"])
+        self.assertNotIn("replaces", lines[5]["args"])
 
 
 class Safety(unittest.TestCase):

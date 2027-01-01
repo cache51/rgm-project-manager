@@ -137,7 +137,7 @@ def wanted(project, report, board, url):
     return card
 
 
-def plan(board, reports, cards, connections, url):
+def plan(board, reports, cards, connections, url, show):
     """What to create, what to change, and which notes to look at again."""
     out = {"create": [], "update": [], "notes": []}
     lane_names(board)
@@ -148,8 +148,15 @@ def plan(board, reports, cards, connections, url):
             if report["status"] != "closed":
                 out["create"].append({**want, "uuid": report["id"]})
             continue
+        if link["id"].rsplit("-", 1)[0] != board["key"]:
+            # The hub project was pointed at this board. A card can't move between projects, so
+            # an open one is made again here and the old card archived, unless a person did that.
+            # A card tied by hand has no agreed state: it is not ours to archive.
+            if link.get("agreed") and report["status"] != "closed" and not show(link["id"]).get("archived"):
+                out["create"].append({**want, "uuid": report["id"], "replaces": link["id"]})
+            continue
         card = cards.get(link["id"])
-        if card is None:  # archived, or moved to another project by a person
+        if card is None:  # archived by a person
             continue
         change = {f: want[f] for f in ("title", "priority", "type", "module")
                   if f in want and card.get(f) != want[f]}
@@ -175,9 +182,13 @@ def may_rewrite(current, agreed):
 def apply(key, todo, url):
     creates = []
     for card in todo["create"]:
+        old = card.get("replaces")
+        if old:  # untie first: one report holds one link
+            creates += [("disconnect_task", {"id": old, "connector": NAME}), ("archive_task", {"id": old})]
         made = f"${len(creates) + 1}.id"
+        fields = {k: v for k, v in card.items() if k not in ("uuid", "replaces")}
         creates += [
-            ("create_task", {"project": key, **{k: v for k, v in card.items() if k != "uuid"}}),
+            ("create_task", {"project": key, **fields}),
             ("connect_task", {"id": made, "connector": NAME, "outside_id": card["uuid"], "url": url}),
             ("set_connection_state", {"id": made, "connector": NAME, "agreed": {"notes": card["notes"]}}),
         ]
@@ -209,15 +220,18 @@ def run(settings, url, token):
             print(f"{key}: not on the board, skipped", file=sys.stderr)
             continue
         cards = {c["id"]: c for c in openboard("tasks", key, "--all")}
-        planned.append((key, plan(boards[key], reports, cards, connections, url)))
+        planned.append((key, plan(boards[key], reports, cards, connections, url,
+                                  lambda card_id: openboard("show", card_id))))
 
     for key, todo in planned:
         apply(key, todo, url)
 
     still_open = sum(r["status"] != "closed" for _, reports in targets for _, r in reports)
-    new = sum(len(todo["create"]) for _, todo in planned)
+    moved = sum("replaces" in card for _, todo in planned for card in todo["create"])
+    new = sum(len(todo["create"]) for _, todo in planned) - moved
     changed = sum(len(todo["update"]) for _, todo in planned)
-    say(status=f"{still_open} open reports: {new} new cards, {changed} changed")
+    also = f", {moved} moved from another board" if moved else ""
+    say(status=f"{still_open} open reports: {new} new cards, {changed} changed{also}")
 
 
 def main():
