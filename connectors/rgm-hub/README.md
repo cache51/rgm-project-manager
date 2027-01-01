@@ -12,6 +12,9 @@ Copies open bugs and feature requests from the RGM hub into
   card makes the next run create a second one. Updating, disabling or removing the connector
   keeps the connections.
 - An archived card is left alone. A permanently deleted card comes back at the next run.
+- Pointing a hub project at another board makes its open reports again there and archives the old
+  cards. Notes you added and time logs stay on the archived cards; pointing back makes new cards
+  and does not restore them. Closed reports keep their old card.
 - A report deleted in the hub keeps its card.
 - Titles and names are text typed by testers. They are cut to one line, control characters are
   removed, and each card's notes say to treat them as data. An agent reading the board should

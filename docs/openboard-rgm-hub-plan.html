@@ -48,6 +48,7 @@ html[data-show="en"] [data-lang="zh"],html[data-show="zh"] [data-lang="en"]{disp
 <tr><td>Scope</td><td>Only projects with the connector turned on. Cards not connected to <code>rgm-hub</code> are never changed.</td></tr>
 <tr><td>Archived or missing cards</td><td>A connected card that is not in the open list (archived) is left alone and not recreated. A permanently deleted card loses its connection and is created again.</td></tr>
 <tr><td>Removed hub reports</td><td>The card stays as it is. Not handled in this version.</td></tr>
+<tr><td>Hub project pointed at another board</td><td>Open reports get new cards there and the old cards are archived (added notes and time logs stay on them). Closed reports keep their old card; a card a person archived is not made again.</td></tr>
 <tr><td>Concurrency</td><td>OpenBoard runs one instance at a time. New cards are created in one transaction. All hub data is read before the first write; a hub error means no writes.</td></tr>
 <tr><td>Secrets</td><td>The token stays in <code>~/.rgm/config.json</code> and is never printed.</td></tr>
 <tr><td>Print</td><td>Not applicable.</td></tr>
@@ -96,6 +97,7 @@ html[data-show="en"] [data-lang="zh"],html[data-show="zh"] [data-lang="en"]{disp
 <tr><td>范围</td><td>只处理启用了连接器的项目。未关联到 <code>rgm-hub</code> 的卡片从不改动。</td></tr>
 <tr><td>已归档或缺失的卡片</td><td>已关联但不在当前列表中的卡片（已归档）保持原样，也不重建。永久删除的卡片失去关联，会被重新创建。</td></tr>
 <tr><td>缺陷中心删除的报告</td><td>卡片保持原样。本版本不处理。</td></tr>
+<tr><td>缺陷中心项目改指到另一个看板</td><td>未关闭的报告在新看板生成新卡片，旧卡片归档（您添加的备注和工时记录留在旧卡片上）。已关闭的报告保留旧卡片；人为归档的卡片不会重建。</td></tr>
 <tr><td>并发</td><td>OpenBoard 同一时间只运行一个实例。新卡片在一个事务中创建。写入前先读完缺陷中心全部数据；读取出错则不写任何内容。</td></tr>
 <tr><td>密钥</td><td>令牌留在 <code>~/.rgm/config.json</code>，从不打印。</td></tr>
 <tr><td>打印</td><td>不适用。</td></tr>
